@@ -1,0 +1,8 @@
+{"seed": 7852515121906342589, "world": "cafe", "paused": false, "robot_pose_valid": true, "configured_lanes": 6, "deadlock_resolution": false, "robot_encounter": "yield", "people": [], "error": null, "gazebo_pose_stream_alive": true, "test_spawn": {"state": "complete", "requested": 1, "created": 1}}
+---
+{"seed": 7852515121906342589, "world": "cafe", "paused": false, "robot_pose_valid": true, "configured_lanes": 6, "deadlock_resolution": false, "robot_encounter": "yield", "people": [], "error": null, "gazebo_pose_stream_alive": true, "test_spawn": {"state": "complete", "requested": 1, "created": 1}}
+---
+{"seed": 7852515121906342589, "world": "cafe", "paused": false, "robot_pose_valid": true, "configured_lanes": 6, "deadlock_resolution": false, "robot_encounter": "yield", "people": [], "error": null, "gazebo_pose_stream_alive": true, "test_spawn": {"state": "complete", "requested": 1, "created": 1}}
+---
+{"seed": 7852515121906342589, "world": "cafe", "paused": false, "robot_pose_valid": true, "configured_lanes": 6, "deadlock_resolution": false, "robot_encounter": "yield", "people": [], "error": null, "gazebo_pose_stream_alive": true, "test_spawn": {"state": "complete", "requested": 1, "created": 1}}
+---

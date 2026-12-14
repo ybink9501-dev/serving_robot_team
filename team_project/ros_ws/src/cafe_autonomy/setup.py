@@ -28,4 +28,5 @@ setup(name=package_name, version='1.0.0', packages=find_packages(),
           'zone_speed = cafe_autonomy.zone_speed:main',
           'dynamic_obstacles = cafe_autonomy.dynamic_obstacles:main',
 'contact_loader = cafe_autonomy.contact_loader:main',
+          'gazebo_truth_evidence = cafe_autonomy.truth_relay:main',
       ]})

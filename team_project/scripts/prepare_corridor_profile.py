@@ -1,0 +1,11 @@
+from pathlib import Path
+root=Path('F:/ROS2/serving_robot_team/team_project')
+s=(root/'config/integration/sites/validation_cafe.yaml').read_text(encoding='utf-8')
+s=s.replace('site_id: validation_cafe','site_id: validation_meeting')
+s=s.replace('sites/validation_waypoints.yaml','sites/validation_meeting_waypoints.yaml')
+s=s.replace('x: -4.0\n    y: -2.0','x: -2.2\n    y: 0.0').replace('map_x: 0.0\n    map_y: 0.0','map_x: 1.8\n    map_y: 2.0')
+s=s.replace('x: 4.0\n    y: -2.0','x: 2.2\n    y: 0.0').replace('map_x: 8.0\n    map_y: 0.0','map_x: 6.2\n    map_y: 2.0')
+(root/'config/integration/sites/validation_meeting.yaml').write_text(s,encoding='utf-8',newline='\n')
+w=(root/'config/integration/sites/validation_waypoints.yaml').read_text(encoding='utf-8')
+w=w.replace('meet_left:\n    x: 1.8','meet_left:\n    x: 0.5').replace('meet_right:\n    x: 6.2','meet_right:\n    x: 7.5')
+(root/'config/integration/sites/validation_meeting_waypoints.yaml').write_text(w,encoding='utf-8',newline='\n')

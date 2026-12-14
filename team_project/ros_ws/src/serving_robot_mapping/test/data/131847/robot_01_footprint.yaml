@@ -1,0 +1,3 @@
+# Robot 01 Nav2 footprint for map-only tests; source: config/integration/nav2_robot_01.yaml
+frame_id: robot_01/base_footprint
+footprint: [[0.26, 0.20], [0.26, -0.20], [-0.26, -0.20], [-0.26, 0.20]]
