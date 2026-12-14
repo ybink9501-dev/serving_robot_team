@@ -29,7 +29,7 @@ from .home_policy import home_refusal
 from tf2_ros import Buffer,TransformListener
 from rclpy.time import Time
 import yaml
-from .policy import Task, FleetCore, ROBOT_IDS, distance, may_confirm, ZoneArbiter, in_bounds, should_return_home
+from .policy import Task, FleetCore, ROBOT_IDS, distance, may_confirm, ZoneArbiter, PositionReadinessGuard, in_bounds, should_return_home
 from .dynamic_policy import mutual_peer_block
 from .yield_policy import candidate_poses, assess_path, choose_yield, yield_goal_clear, passed_blocking_position, opposed_corridor_paths, reserved_winner_clear, in_rectangle, reservation_setup_pending, preentry_pause_acknowledged
 
@@ -52,18 +52,26 @@ class Fleet(Node):
         self.auto_home_when_idle=self.declare_parameter('auto_home_when_idle',True).value
         self.limits=load_limits(self.get_parameter('runtime_limits_file').value)
         zone_file=self.get_parameter('zones_file').value
-        zone_map=yaml.safe_load(Path(zone_file).read_text(encoding='utf8'))['zones'] if zone_file else {}
+        self.zone_config=yaml.safe_load(Path(zone_file).read_text(encoding='utf8')) if zone_file else {'zones':{}}
+        zone_map=self.zone_config.get('zones',{})
+        zone_axes=self.zone_config.get('corridor_axes',{})
+        if not isinstance(zone_axes,dict) or any(k not in zone_map or v not in ('horizontal','vertical') for k,v in zone_axes.items()):
+            raise ValueError('Invalid directional corridor metadata')
         if not isinstance(zone_map,dict):raise ValueError('Fleet zones must be a mapping')
         for name,b in zone_map.items():
             if not isinstance(b,list) or len(b)!=4 or not (b[0]<b[1] and b[2]<b[3]):
                 raise ValueError('Invalid zone rectangle '+name)
-        self.core=FleetCore();self.zones=ZoneArbiter(zones=zone_map); self.status={r:{'state':'UNKNOWN'} for r in ROBOT_IDS}
+        self.core=FleetCore();self.zones=ZoneArbiter(zones=zone_map,axes=zone_axes); self.status={r:{'state':'UNKNOWN'} for r in ROBOT_IDS}
         self.tf=Buffer();self.listener=TransformListener(self.tf,self)
         self.status_wall={}
         self.poses={};self.pose_wall={};self.odom_wall={};self.scan_wall={}
-        self.safety={};self.last_error=None;self.dispatch_started={};self.replies={};self.terminal_seen=set()
+        self.zone_position_guard=PositionReadinessGuard(required=set(ROBOT_IDS))
+        self.zone_position_intervention=None
+        self.zone_position_state={'ready':False,'missing_robot_ids':list(ROBOT_IDS),
+                                  'manual_intervention_required':False}
+        self.safety={};self.last_error=None;self.dispatch_started={};self.replies={};self.terminal_seen=set();self.dynamic_wall={};self.recovery_cancel_sent={}
         self.traffic={r:True for r in ROBOT_IDS}; self.person_zones={}
-        self.recovery=None;self.zone_config=yaml.safe_load(Path(zone_file).read_text())
+        self.recovery=None
         self.blocked_since={};self.block_alerted=set();self.yield_attempted=set()
         self.route_paths={};self.route_wall={};self.route_context={};self.preentry_retry_after=0.
         self.arrival_priority=CorridorArrivalPriority();self.arrival_ready=False;self.map_signature=None;self.map_change_hold=False
@@ -93,7 +101,7 @@ class Fleet(Node):
             self.create_subscription(NavPath,f'/{r}/plan',lambda m,bot=r:self.on_route(bot,m),10)
             self.create_subscription(String,f'/{r}/serving/status',lambda m,bot=r:self.on_status(bot,m),10)
             self.create_subscription(String,f'/{r}/navigation_event',lambda m,bot=r:self.on_navigation(bot,m),10)
-            self.create_subscription(String,f'/{r}/dynamic_safety',lambda m,bot=r:self.dynamic.update({bot:jparse(m.data)}),10)
+            self.create_subscription(String,f'/{r}/dynamic_safety',lambda m,bot=r:self.on_dynamic_safety(bot,m),10)
             self.create_subscription(String,f'/{r}/dynamic_event',lambda m,bot=r:self.on_dynamic_event(bot,m),20)
             self.create_subscription(Odometry,f'/{r}/odom',lambda m,bot=r:self.on_odom(bot,m),10)
             self.create_subscription(PoseWithCovarianceStamped,f'/{r}/amcl_pose',lambda m,bot=r:self.on_amcl(bot,m),10)
@@ -134,7 +142,9 @@ class Fleet(Node):
             for bounds in regions:
                 if any(same_corridor(bounds,b) for b in self.zones.zones.values()):continue
                 self.auto_region_serial+=1;name='map_corridor_'+str(self.auto_region_serial)
-                self.zones.zones[name]=bounds;self.preentry_zones.append(name);self.auto_regions.add(name)
+                self.zones.zones[name]=bounds
+                self.zones.axes[name]='horizontal' if (bounds[1]-bounds[0]) >= (bounds[3]-bounds[2]) else 'vertical'
+                self.preentry_zones.append(name);self.auto_regions.add(name)
                 self.record('MAP_CORRIDOR_DISCOVERED',{'zone':name,'bounds':bounds,'map_key':str(self.map_signature)})
             if regions:self.discovered_route_contexts.add(key)
 
@@ -150,7 +160,7 @@ class Fleet(Node):
                     for handle in self.yield_probe.get('handles',[]):handle.cancel_goal_async()
                 self.yield_probe=None;self.recovery=None
             for name in self.auto_regions:
-                self.zones.zones.pop(name,None)
+                self.zones.zones.pop(name,None);self.zones.axes.pop(name,None);self.zones.owners.pop(name,None)
                 if name in self.preentry_zones:self.preentry_zones.remove(name)
             self.auto_regions.clear();self.discovered_route_contexts.clear()
             self.map_signature=signature;self.arrival_priority.reset(str(signature));self.arrival_ready=False
@@ -174,8 +184,351 @@ class Fleet(Node):
         m=String();m.data=json.dumps(data,ensure_ascii=False);publisher.publish(m)
 
     def save_task(self,task):
+        payload=json.dumps(vars(task))
         with self.database_lock:
-            self.db.execute('UPDATE requests SET task=? WHERE request_id=?',(json.dumps(vars(task)),task.request_id));self.db.commit()
+            exists=self.db.execute('SELECT 1 FROM requests WHERE request_id=?',(task.request_id,)).fetchone()
+            if exists:
+                self.db.execute('UPDATE requests SET task=? WHERE request_id=?',(payload,task.request_id))
+            else:
+                fingerprint=json.dumps({'internal':task.logical_id,'role':task.logical_role,
+                                        'mode':task.mode,'robot_id':task.robot,'table':task.table},sort_keys=True)
+                self.db.execute('INSERT INTO requests(request_id,fingerprint,task) VALUES (?,?,?)',
+                                (task.request_id,fingerprint,payload))
+            self.db.commit()
+    def _root_task(self,task):
+        if not task:return None
+        if task.logical_role=='order':return task
+        return next((item for item in self.core.tasks.values()
+                     if item.logical_role=='order' and item.logical_id==task.logical_id),None)
+
+    def _history(self,task,event,**detail):
+        item={'time':time.time(),'event':event,**detail}
+        task.history.append(item)
+        task.history=task.history[-100:]
+        self.record(event,{'request_id':task.request_id,'logical_id':task.logical_id,**detail})
+
+    def _manual_intervention(self,root,reason):
+        if not root:return
+        root.recovery_state='MANUAL_INTERVENTION_REQUIRED'
+        root.state='MANUAL_INTERVENTION_REQUIRED'
+        root.recovery_reason=reason
+        root.manual_intervention={
+            'robot_id':root.robot,'task_id':root.logical_id,'request_id':root.active_request_id or root.request_id,
+            'mode':root.mode,'destination_id':root.table,'mission_phase':self.status[root.robot].get('state'),
+            'position':list(self.poses[root.robot]) if root.robot in self.poses else None,
+            'loaded':bool(root.loaded),'reason':reason,'recovery_history':root.history[-20:],
+            'attempted_robots':list(root.attempted_robots)}
+        for rid in list(self.core.queue):
+            if self.core.tasks[rid].logical_id==root.logical_id:self.core.queue.remove(rid)
+        self._history(root,'MANUAL_INTERVENTION_REQUIRED',reason=reason,loaded=bool(root.loaded))
+        self.save_task(root)
+
+    def on_dynamic_safety(self,robot,msg):
+        report=jparse(msg.data)
+        self.dynamic[robot]=report
+        self.dynamic_wall[robot]=time.monotonic()
+
+    def _sync_logical_root(self,task,report):
+        root=self._root_task(task)
+        if not root:return
+        root.active_request_id=task.request_id
+        root.robot=task.robot
+        root.state=task.state
+        root.mission_phase=report.get('state') if report.get('request_id')==task.request_id else None
+        if root.mode=='KITCHEN_PICKUP' and task.logical_role in ('order','attempt') and (
+                'LOAD' in report.get('accepted_signals',[]) or
+                report.get('request_id')==task.request_id and report.get('state') in
+                ('GOING_TABLE','WAIT_HANDOVER','COMPLETED')):
+            if not root.loaded:
+                root.loaded=True
+                self._history(root,'FOOD_LOAD_CONFIRMED',robot_id=task.robot)
+        phase=report.get('state') if report.get('request_id')==task.request_id else None
+        if phase in ('WAIT_LOAD','WAIT_COLLECTION','WAIT_HANDOVER'):
+            # These are intentional operator waits and never consume recovery budget.
+            if root.recovery_state not in ('RETURNING_HOME','RETURNING_KITCHEN','MANUAL_INTERVENTION_REQUIRED'):
+                root.recovery_started_at=None
+                root.recovery_state='NONE'
+        elif (phase in ('RECOVERY_WAIT','ERROR') and root.recovery_started_at is None
+              and root.recovery_state!='OPERATOR_CANCELING'):
+            root.recovery_started_at=time.time()
+            root.recovery_state='RECOVERING'
+            root.recovery_reason=report.get('reason') or phase
+            self._history(root,'RECOVERY_STARTED',reason=root.recovery_reason)
+        if phase in ('GOING_PICKUP','GOING_TABLE','GOING_DIRECT','GOING_KITCHEN','RETURNING_HOME'):
+            if root.recovery_state=='START_OUTCOME_UNCERTAIN':
+                # A matching Mission heartbeat proves the START did take effect.
+                root.recovery_started_at=None;root.recovery_state='NONE';root.recovery_reason=None
+            elif root.recovery_state=='RECOVERING' and task.state=='RUNNING':
+                # Mission has resumed a goal; the no-progress monitor below owns any new timer.
+                if phase!='RECOVERY_WAIT':root.recovery_started_at=None;root.recovery_state='NONE'
+        self.save_task(root)
+
+    def _is_permanent_rejection(self,reason):
+        text=str(reason).lower()
+        return any(token in text for token in (
+            'wrong robot','unknown mode','unknown table','request_id content conflict',
+            'request id already assigned','unknown destination approach'))
+
+    def _is_definite_prestart_wait(self,reason):
+        text=str(reason).lower()
+        return (text.startswith('mission busy:') or
+                text in ('nav2 action server not ready','traffic / sensor hold active',
+                         'tf map to base_footprint unavailable'))
+
+    def _mission_rejected(self,robot,evt):
+        rid=evt.get('request_id')
+        if not rid or self.core.active.get(robot)!=rid:return
+        task=self.core.tasks.get(rid)
+        if not task:return
+        reason=str(evt.get('reason') or 'MISSION_REJECTED')
+        self.core.active.pop(robot,None)
+        task.failure_reason=reason
+        task.attempted_robots.append(robot)
+        task.attempted_robots=list(dict.fromkeys(task.attempted_robots))
+        root=self._root_task(task)
+        self._history(root or task,'MISSION_START_REJECTED',robot_id=robot,reason=reason)
+        if self._is_permanent_rejection(reason):
+            task.state='FAILED'
+            task.retry_after=0.
+            if root:
+                root.state='FAILED';root.recovery_state='FAILED';root.recovery_reason=reason
+                self.save_task(root)
+        elif self._is_definite_prestart_wait(reason):
+            task.state='QUEUED'
+            task.retry_after=time.time()+2.0
+            if rid not in self.core.queue:self.core.queue.append(rid)
+            task.recovery_started_at=task.recovery_started_at or time.time()
+            task.recovery_state='WAITING_FOR_READY'
+            task.recovery_reason=reason
+            if root:
+                root.state='QUEUED';root.recovery_started_at=root.recovery_started_at or time.time()
+                root.recovery_state='WAITING_FOR_READY';root.recovery_reason=reason
+                root.attempted_robots=task.attempted_robots.copy()
+                self.save_task(root)
+        else:
+            # The event name alone is insufficient to prove no Goal was sent.
+            # Retain the robot reservation and reconcile status; never auto-reassign.
+            task.state='RECOVERY_REQUIRED'
+            task.recovery_started_at=task.recovery_started_at or time.time()
+            task.recovery_state='START_OUTCOME_UNCERTAIN'
+            task.recovery_reason=reason
+            self.core.active[robot]=rid
+            if root:
+                root.state='RECOVERY_REQUIRED';root.recovery_started_at=root.recovery_started_at or time.time()
+                root.recovery_state='START_OUTCOME_UNCERTAIN';root.recovery_reason=reason
+                self.save_task(root)
+        self.save_task(task)
+        self.last_error='MISSION_REJECTED: '+reason
+        self.record('MISSION_REJECTED',evt)
+
+    def _queue_recovery_return(self,root,ready=None):
+        robot=root.robot
+        mode='GO_KITCHEN' if root.loaded else 'GO_HOME'
+        if ready is not None and robot not in ready:
+            self._manual_intervention(root,'RECOVERY_RETURN_BLOCKED:SAFETY_OR_NAV_NOT_READY')
+            return
+        if mode=='GO_HOME':
+            request_view={rid:vars(item) for rid,item in self.core.tasks.items()
+                          if item.logical_id!=root.logical_id}
+            queue_view=[rid for rid in self.core.queue
+                        if self.core.tasks[rid].logical_id!=root.logical_id]
+            index=ROBOT_IDS.index(robot)
+            reason=home_refusal(robot,request_view,self.status,self.poses.get(robot),
+                self.home_poses[index],self.limits['arrival']['xy_tolerance_m'],queue_view)
+            if reason=='ALREADY_HOME':
+                self._finish_recovery_return(root,already_home=True)
+                return
+            if reason:
+                self._manual_intervention(root,'HOME_RETURN_BLOCKED:'+reason)
+                return
+        rid='recovery-return-'+uuid.uuid4().hex
+        child,new=self.core.submit(rid,None,robot,mode,'auto',auto_assign=False,
+            requested_robot=robot,logical_id=root.logical_id,logical_role='recovery_return',
+            parent_request_id=root.request_id)
+        root.recovery_return_request_id=rid
+        root.active_request_id=rid
+        root.recovery_state='RETURN_QUEUED' if mode=='GO_HOME' else 'RETURNING_KITCHEN'
+        root.state='QUEUED'
+        root.recovery_target=mode
+        self._history(root,'RECOVERY_RETURN_QUEUED',robot_id=robot,target=mode,request_id=rid)
+        self.save_task(child);self.save_task(root)
+
+    def _finish_recovery_return(self,root,already_home=False):
+        if not root or root.recovery_state in ('MANUAL_INTERVENTION_REQUIRED','RETRY_QUEUED'):return
+        expected='GO_KITCHEN' if root.loaded else 'GO_HOME'
+        if not already_home:
+            child=self.core.tasks.get(root.recovery_return_request_id)
+            if not child or child.state!='SUCCEEDED':return
+        if expected=='GO_KITCHEN':root.loaded=False
+        root.attempt_number+=1
+        retry_id='recovery-attempt-'+uuid.uuid4().hex
+        robot=root.requested_robot if not root.auto_assign else root.robot
+        retry,new=self.core.submit(retry_id,root.table,robot,root.mode,root.side,
+            auto_assign=root.auto_assign,requested_robot=root.requested_robot,
+            logical_id=root.logical_id,logical_role='attempt',parent_request_id=root.request_id)
+        retry.attempt_number=root.attempt_number
+        root.active_request_id=retry_id
+        root.state='QUEUED'
+        root.recovery_state='RETRY_QUEUED'
+        root.recovery_started_at=None
+        root.recovery_reason=None
+        root.manual_intervention=None
+        root.attempted_robots.clear()
+        self._history(root,'RECOVERY_RETURN_COMPLETED',target=expected,already_home=already_home,
+                      retry_request_id=retry_id)
+        self.save_task(retry);self.save_task(root)
+
+    def _recovery_tick(self,now,ready):
+        wall=time.time()
+        wait_states=('WAIT_LOAD','WAIT_COLLECTION','WAIT_HANDOVER')
+        motion_states=('GOING_PICKUP','GOING_TABLE','GOING_DIRECT','GOING_KITCHEN','RETURNING_HOME')
+        bounded_states=('CANCELING','RESETTING','RETURN_QUEUED','RETURNING_HOME','RETURNING_KITCHEN')
+        for root in [t for t in self.core.tasks.values() if t.logical_role=='order' and t.logical_id]:
+            if root.recovery_state in ('MANUAL_INTERVENTION_REQUIRED','OPERATOR_CANCELING'):continue
+            rid=getattr(root,'active_request_id',root.request_id)
+            current=self.core.tasks.get(rid,root)
+            robot=root.robot
+            status=self.status.get(robot,{})
+            phase=status.get('state') if status.get('request_id')==rid else None
+
+            # User-operated load/collection/handover waits are intentional, never timed.
+            if phase in wait_states:
+                root.recovery_started_at=None
+                if root.recovery_state not in ('RETURNING_HOME','RETURNING_KITCHEN','RETURN_QUEUED'):
+                    root.recovery_state='NONE'
+                continue
+
+            if phase in ('ERROR','RECOVERY_WAIT') and root.recovery_started_at is None:
+                root.recovery_started_at=wall
+                root.recovery_state='RECOVERING'
+                root.recovery_reason=status.get('reason') or phase
+                self._history(root,'RECOVERY_STARTED',reason=root.recovery_reason)
+
+            # Use the existing Mission RECOVER path only after its Goal is verified inactive.
+            if phase=='RECOVERY_WAIT':
+                current.last_recover_command_at=None
+            elif phase=='ERROR' and status.get('goal_execution_verified_idle') is True:
+                sent=current.last_recover_command_at or 0.
+                if wall-sent>=2.0:
+                    self.publish_msg(self.commands[robot],{'command':'RECOVER','request_id':rid,'robot_id':robot})
+                    current.last_recover_command_at=wall
+                    current.recovery_started_at=current.recovery_started_at or wall
+                    current.recovery_state='RECOVERING'
+                    self._history(root,'MISSION_RECOVER_REQUESTED',request_id=rid,robot_id=robot)
+                    self.save_task(current)
+
+            if phase in motion_states and rid==status.get('request_id'):
+                pose=self.poses.get(robot)
+                if pose:
+                    if current.last_progress_pose is None:
+                        current.last_progress_pose=list(pose);current.last_progress_at=wall
+                    elif distance(current.last_progress_pose,pose)>=self.limits['navigation']['stuck_distance_m']:
+                        current.last_progress_pose=list(pose);current.last_progress_at=wall
+                        if root.recovery_state=='NO_PROGRESS':
+                            root.recovery_started_at=None;root.recovery_state='NONE';root.recovery_reason=None
+                    elif (current.last_progress_at is not None and
+                          wall-current.last_progress_at>=self.limits['navigation']['stuck_window_s'] and
+                          root.recovery_started_at is None):
+                        root.recovery_started_at=wall
+                        root.recovery_state='NO_PROGRESS'
+                        root.recovery_reason='NO_PROGRESS'
+                        self._history(root,'RECOVERY_STARTED',reason='NO_PROGRESS',robot_id=robot)
+                elif (current.last_progress_at is not None and
+                      wall-current.last_progress_at>=self.limits['navigation']['stuck_window_s'] and
+                      root.recovery_started_at is None):
+                    root.recovery_started_at=wall
+                    root.recovery_state='NO_PROGRESS'
+                    root.recovery_reason='POSE_FEEDBACK_MISSING'
+                    self._history(root,'RECOVERY_STARTED',reason='POSE_FEEDBACK_MISSING',robot_id=robot)
+
+            # A queued job only enters recovery timing when its robot is actually unhealthy;
+            # another normal active job remains ordinary FIFO waiting.
+            if current.state=='QUEUED' and not self.core.active.get(robot):
+                eligible=ready if root.auto_assign else ({root.requested_robot} & ready)
+                if eligible:
+                    if root.recovery_state=='WAITING_FOR_READY':
+                        root.recovery_started_at=None;root.recovery_state='NONE';root.recovery_reason=None
+                elif status.get('state') in ('ERROR','UNKNOWN') or (
+                    status.get('state') in ('IDLE','COMPLETED','CANCELED') and robot not in ready):
+                    if root.recovery_started_at is None:
+                        root.recovery_started_at=wall
+                        root.recovery_state='WAITING_FOR_READY'
+                        root.recovery_reason='ROBOT_NOT_READY'
+                        self._history(root,'RECOVERY_STARTED',reason='ROBOT_NOT_READY',robot_id=robot)
+
+            if root.recovery_started_at is None or wall-root.recovery_started_at<300.0:
+                continue
+            # If the original Mission has recovered and is dispatchable, allow the same
+            # logical order to continue. A start rejection never causes a blind handoff.
+            if current.state=='QUEUED' and (ready if root.auto_assign else root.requested_robot in ready):
+                root.recovery_started_at=None;root.recovery_state='NONE';root.recovery_reason=None
+                continue
+
+            if root.recovery_state=='CANCELING':
+                verified=(status.get('request_id')==rid and
+                          status.get('state') in ('ERROR','CANCELED','COMPLETED') and
+                          status.get('goal_execution_verified_idle') is True)
+                if verified:
+                    if status.get('state') in ('ERROR','CANCELED'):
+                        self.publish_msg(self.commands[robot],{'command':'RESET','robot_id':robot})
+                        root.recovery_state='RESETTING';root.recovery_stage_started_at=wall
+                        self._history(root,'RECOVERY_RESET_REQUESTED',robot_id=robot)
+                    else:
+                        self._queue_recovery_return(root,ready)
+                elif wall-(root.recovery_stage_started_at or wall)>=2.0:
+                    self._manual_intervention(root,'GOAL_NOT_VERIFIED_IDLE')
+                self.save_task(root)
+                continue
+
+            if root.recovery_state=='RESETTING':
+                if status.get('state')=='IDLE' and status.get('request_id') is None and status.get('goal_execution_verified_idle') is True:
+                    self._queue_recovery_return(root,ready)
+                elif wall-(root.recovery_stage_started_at or wall)>=2.0:
+                    self._manual_intervention(root,'MISSION_RESET_NOT_CONFIRMED')
+                self.save_task(root)
+                continue
+
+            if root.recovery_state in ('RETURN_QUEUED','RETURNING_HOME','RETURNING_KITCHEN'):
+                # The recovery return is dispatched only through the normal Fleet readiness
+                # and traffic gates. A failed return becomes a manual-intervention state.
+                continue
+
+            root.recovery_target='GO_KITCHEN' if root.loaded else 'GO_HOME'
+            if self.core.active.get(robot)==rid:
+                self.publish_msg(self.commands[robot],{'command':'CANCEL','request_id':rid,'robot_id':robot})
+                root.recovery_state='CANCELING';root.recovery_stage_started_at=wall
+                self._history(root,'RECOVERY_CANCEL_REQUESTED',request_id=rid,robot_id=robot)
+                self.save_task(root)
+                continue
+            if (status.get('state') in ('ERROR','CANCELED') and
+                    status.get('goal_execution_verified_idle') is True and status.get('request_id')==rid):
+                self.publish_msg(self.commands[robot],{'command':'RESET','robot_id':robot})
+                root.recovery_state='RESETTING';root.recovery_stage_started_at=wall
+                self._history(root,'RECOVERY_RESET_REQUESTED',robot_id=robot)
+                self.save_task(root)
+                continue
+            if status.get('state')=='IDLE' and status.get('request_id') is None and status.get('goal_execution_verified_idle') is True:
+                self._queue_recovery_return(root,ready)
+            else:
+                self._manual_intervention(root,'RECOVERY_RETURN_NOT_SAFE_OR_NOT_RECONCILED')
+            self.save_task(root)
+
+    def _logical_tasks(self):
+        result={}
+        for root in [t for t in self.core.tasks.values() if t.logical_role=='order' and t.logical_id]:
+            rid=getattr(root,'active_request_id',root.request_id)
+            current=self.core.tasks.get(rid,root)
+            status=self.status.get(current.robot,{})
+            phase=status.get('state') if status.get('request_id')==rid else getattr(root,'mission_phase',None)
+            state='MANUAL_INTERVENTION_REQUIRED' if root.manual_intervention else root.state
+            result[root.logical_id]={
+                'request_id':rid,'robot_id':current.robot,'status':state,'mission_phase':phase,
+                'recovery_state':root.recovery_state,'failure_reason':root.recovery_reason or current.failure_reason,
+                'history':root.history[-100:],'manual_intervention':root.manual_intervention,
+                'loaded':root.loaded,'assignment_mode':'auto' if root.auto_assign else 'manual',
+                'requested_robot_id':root.requested_robot,'attempt_number':root.attempt_number}
+        return result
+
     def on_dynamic_event(self,robot,msg):
         evt=jparse(msg.data);self.dynamic_events[robot]=evt;self.record('DYNAMIC_EVENT',evt)
     def on_status(self,robot,msg):
@@ -186,12 +539,60 @@ class Fleet(Node):
         if task and task.state=='RECOVERY_REQUIRED' and task.robot==robot and obj.get('state') not in ('IDLE','UNKNOWN'):
             self.core.active[robot]=rid
         before=task.state if task else None
-        self.core.update(robot,obj.get('state',''),rid)
-        if rid:
+        phase=obj.get('state','')
+        self.core.update(robot,phase,rid)
+        if task and phase=='ERROR' and task.logical_role!='recovery_return':
+            task.state='RECOVERY_REQUIRED'
+            self.core.active[robot]=rid
+            task.recovery_started_at=task.recovery_started_at or time.time()
+            task.recovery_state='RECOVERING'
+            task.recovery_reason=obj.get('reason') or 'MISSION_ERROR'
+        accepted_signals=obj.get('accepted_signals',[])
+        if rid and accepted_signals:
             with self.database_lock:
-                for action in obj.get('accepted_signals',[]):self.db.execute('UPDATE signals SET applied=1 WHERE request_id=? AND action=? AND applied=0',(rid,action))
+                for action in accepted_signals:self.db.execute('UPDATE signals SET applied=1 WHERE request_id=? AND action=? AND applied=0',(rid,action))
                 self.db.commit()
-        if task and task.state!=before:self.save_task(task)
+        if task:
+            root=self._root_task(task)
+            self._sync_logical_root(task,obj)
+            operator_cancel_confirmed=False
+            if (root and root.recovery_state=='OPERATOR_CANCELING'
+                    and phase in ('COMPLETED','ERROR','CANCELED')
+                    and obj.get('goal_execution_verified_idle') is True):
+                operator_cancel_confirmed=True
+                if phase=='ERROR':
+                    task.state='FAILED'
+                    task.failure_reason=obj.get('reason') or 'MISSION_ERROR_DURING_CANCEL'
+                    self.core.active.pop(robot,None)
+                    root.failure_reason=task.failure_reason
+                else:
+                    # The active recovery child may have completed at the same time
+                    # as cancellation. It must not enqueue another attempt afterward.
+                    task.state='CANCELED'
+                    self.core.active.pop(robot,None)
+                root.state=task.state
+                root.mission_phase='CANCELED' if task.state=='CANCELED' else phase
+                root.recovery_started_at=None
+                root.recovery_state='NONE'
+                root.recovery_target=None
+                root.recovery_return_request_id=None
+                root.recovery_stage_started_at=None
+                root.recovery_reason=None
+                root.manual_intervention=None
+                self._history(root,'OPERATOR_CANCEL_CONFIRMED',request_id=rid,mission_phase=phase)
+                with self.database_lock:
+                    self.db.execute("UPDATE signals SET applied=1 WHERE request_id=? AND action='CANCEL' AND applied=0",(root.request_id,))
+                    self.db.commit()
+                self.save_task(root)
+            if (not operator_cancel_confirmed and task.logical_role=='recovery_return'
+                    and phase in ('COMPLETED','ERROR','CANCELED')):
+                if phase=='COMPLETED' and obj.get('goal_execution_verified_idle') is True:
+                    self._finish_recovery_return(root)
+                elif phase=='ERROR' and obj.get('goal_execution_verified_idle') is True:
+                    self._manual_intervention(root,'RECOVERY_RETURN_FAILED:'+str(obj.get('reason') or phase))
+                elif phase=='CANCELED':
+                    self._manual_intervention(root,'RECOVERY_RETURN_CANCELED')
+            if task.state!=before:self.save_task(task)
         rid=obj.get('request_id')
         if obj.get('state') in ('COMPLETED','CANCELED','ERROR') and rid and (rid,obj['state']) not in self.terminal_seen:
             self.terminal_seen.add((rid,obj['state']))
@@ -201,11 +602,29 @@ class Fleet(Node):
     def on_navigation(self,robot,msg):
         evt=jparse(msg.data);self.navigation_events[robot]=evt;self.record('NAVIGATION_EVENT',evt)
         rid=evt.get('request_id')
-        if evt.get('event')=='MISSION_REJECTED' and rid and self.core.active.get(robot)==rid:
-            self.core.tasks[rid].state='FAILED';self.save_task(self.core.tasks[rid])
-            self.core.active.pop(robot,None)
-            self.last_error='MISSION_REJECTED: '+str(evt.get('reason'))
-            self.record('MISSION_REJECTED',evt)
+        if evt.get('event')=='MISSION_ACCEPTED' and rid and self.core.active.get(robot)==rid:
+            task=self.core.tasks.get(rid)
+            if task:
+                task.state='RUNNING'
+                task.recovery_started_at=None
+                task.recovery_state='NONE'
+                task.recovery_reason=None
+                task.last_progress_at=time.time()
+                task.last_progress_pose=list(self.poses[robot]) if robot in self.poses else None
+                root=self._root_task(task)
+                if root:
+                    root.active_request_id=rid;root.robot=robot;root.state='RUNNING'
+                    root.mission_phase=evt.get('state')
+                    if task.logical_role=='recovery_return':
+                        root.recovery_state='RETURNING_HOME' if task.mode=='GO_HOME' else 'RETURNING_KITCHEN'
+                    else:
+                        root.recovery_state='NONE'
+                        root.recovery_started_at=None;root.recovery_reason=None
+                    self._history(root,'MISSION_STARTED',robot_id=robot,request_id=rid)
+                    self.save_task(root)
+                self.save_task(task)
+        elif evt.get('event')=='MISSION_REJECTED':
+            self._mission_rejected(robot,evt)
 
     def on_odom(self,robot,msg):
         self.odom_wall[robot]=time.monotonic()
@@ -237,28 +656,44 @@ class Fleet(Node):
         try:
             if action=='SUBMIT':
                 robot=data.get('robot_id')
+                assignment=data.get('assignment_mode','manual' if robot else 'auto')
+                if assignment not in ('auto','manual'):raise ValueError('Invalid assignment_mode')
+                if assignment=='manual':
+                    if robot not in ROBOT_IDS:raise ValueError('Unknown robot')
+                elif robot is not None:
+                    raise ValueError('robot_id requires manual assignment')
                 if not robot:
                     if rid in self.core.tasks:robot=self.core.tasks[rid].robot
                     else:
                         eligible=[r for r in ROBOT_IDS if self.status[r].get('state') not in ('ERROR','UNKNOWN')]
-                        if not eligible:raise ValueError('No available robot')
-                        robot=min(eligible,key=lambda r:sum(t.robot==r and t.state in ('QUEUED','RUNNING','ASSIGNED') for t in self.core.tasks.values()))
+                        candidates=eligible or list(ROBOT_IDS)
+                        robot=min(candidates,key=lambda r:sum(t.robot==r and t.state in ('QUEUED','RUNNING','ASSIGNED','RECOVERY_REQUIRED') for t in self.core.tasks.values()))
                 mode=data.get('mode','KITCHEN_PICKUP');table=data.get('table') if mode not in ('GO_HOME','GO_KITCHEN') else None
                 if mode not in ('GO_HOME','GO_KITCHEN') and table not in self.table_names:
                     raise ValueError('Unknown table')
                 side=data.get('side','auto')
                 if table is not None and side!='auto' and side not in self.destinations[table].get('approaches',{}):
                     raise ValueError('Unknown destination approach '+str(side))
-                fingerprint=json.dumps({'robot_id':data.get('robot_id') or None,'table':table,'mode':mode,'side':data.get('side','auto')},sort_keys=True)
+                fingerprint=json.dumps({'robot_id':data.get('robot_id') or None,'assignment_mode':assignment,
+                    'client_task_id':data.get('client_task_id'),'table':table,'mode':mode,'side':data.get('side','auto')},sort_keys=True)
                 with self.database_lock:
                     old=self.db.execute('SELECT fingerprint FROM requests WHERE request_id=?',(rid,)).fetchone()
-                    if old and old[0]!=fingerprint:raise ValueError('request_id content conflict')
+                    legacy_fingerprint=json.dumps({'robot_id':data.get('robot_id') or None,'table':table,
+                        'mode':mode,'side':data.get('side','auto')},sort_keys=True)
+                    if old and old[0] not in (fingerprint,legacy_fingerprint):raise ValueError('request_id content conflict')
                     if not old and mode=='GO_HOME':
                         if time.monotonic()-self.pose_wall.get(robot,0.)>=1. or time.monotonic()-self.status_wall.get(robot,0.)>=2.:
                             raise ValueError('NOT_LOCALIZED')
                         reason=home_refusal(robot,{k:vars(t) for k,t in self.core.tasks.items()},self.status,self.poses.get(robot),self.home_poses[ROBOT_IDS.index(robot)],self.limits['arrival']['xy_tolerance_m'],self.core.queue)
                         if reason:raise ValueError(reason)
-                    task,new=self.core.submit(rid,table,robot,mode,data.get('side','auto'))
+                    if old:
+                        task=self.core.tasks.get(rid)
+                        if task is None:raise ValueError('Persisted Fleet task is unavailable')
+                        new=False
+                    else:
+                        task,new=self.core.submit(rid,table,robot,mode,data.get('side','auto'),
+                            auto_assign=(assignment=='auto'),requested_robot=(None if assignment=='auto' else robot),
+                            logical_id=data.get('client_task_id') or rid,logical_role='order')
                     if new:
                         if received_at is not None:task.received_at=received_at
                         self.db.execute('INSERT INTO requests VALUES (?,?,?)',(rid,fingerprint,json.dumps(vars(task))));self.db.commit()
@@ -300,11 +735,50 @@ class Fleet(Node):
                     with self.database_lock:
                         self.db.execute('INSERT INTO signals(request_id,action,fingerprint,reply,applied) VALUES (?,?,?,?,1)',(rid,action,fingerprint,json.dumps(reply)));self.db.commit()
                     self.publish_msg(self.reply_pub,reply);return reply
+                signal_applied=0
                 if action=='CANCEL':
-                    if task.state=='QUEUED':
-                        if rid in self.core.queue:self.core.queue.remove(rid)
-                        task.state='CANCELED';self.save_task(task)
-                    else:self.publish_msg(self.commands[robot],{'command':'CANCEL','request_id':rid})
+                    root=self._root_task(task) or task
+                    active_rid=getattr(root,'active_request_id',None) or rid
+                    active_task=self.core.tasks.get(active_rid,task)
+                    # A logical cancellation must also remove retry/recovery siblings
+                    # already waiting in the shared FIFO queue, or one can restart
+                    # the same order immediately after the active child is canceled.
+                    for queued_rid in list(self.core.queue):
+                        queued_task=self.core.tasks.get(queued_rid)
+                        if (queued_rid!=active_rid and queued_task
+                                and queued_task.logical_id==root.logical_id):
+                            self.core.queue.remove(queued_rid)
+                            queued_task.state='CANCELED'
+                            queued_task.recovery_started_at=None
+                            queued_task.recovery_state='NONE'
+                            self.save_task(queued_task)
+                            self.record('OPERATOR_CANCEL_QUEUED_CHILD_CANCELED',
+                                        {'request_id':queued_rid,'logical_id':root.logical_id})
+                    if active_task.state=='QUEUED':
+                        if active_rid in self.core.queue:self.core.queue.remove(active_rid)
+                        active_task.state='CANCELED'
+                        root.active_request_id=active_rid
+                        root.state='CANCELED'
+                        root.mission_phase='CANCELED'
+                        root.recovery_started_at=None
+                        root.recovery_state='NONE'
+                        root.recovery_target=None
+                        root.recovery_return_request_id=None
+                        root.recovery_stage_started_at=None
+                        root.recovery_reason=None
+                        self.save_task(active_task)
+                        if root is not active_task:self.save_task(root)
+                        self._history(root,'OPERATOR_CANCEL_CONFIRMED',request_id=active_rid,
+                                      mission_phase='CANCELED',queued=True)
+                        signal_applied=1
+                    else:
+                        root.recovery_started_at=None
+                        root.recovery_state='OPERATOR_CANCELING'
+                        root.recovery_stage_started_at=time.time()
+                        root.recovery_reason=None
+                        self._history(root,'OPERATOR_CANCEL_REQUESTED',request_id=active_rid,robot_id=robot)
+                        self.save_task(root)
+                        self.publish_msg(self.commands[robot],{'command':'CANCEL','request_id':active_rid})
                 else:
                     if supervisor.get('request_id')!=rid or not supervisor.get('confirmation_pose_valid') or not may_confirm(action,state,task.mode):
                         raise ValueError('Robot not in corresponding confirmation state: '+str(state))
@@ -314,7 +788,7 @@ class Fleet(Node):
                 self.record('TASK_COMMAND',{'request_id':rid,'action':action,'robot':robot})
                 reply={'ok':True,'action':action,'request_id':rid,'robot':robot}
                 with self.database_lock:
-                    self.db.execute('INSERT INTO signals(request_id,action,fingerprint,reply) VALUES (?,?,?,?)',(rid,action,fingerprint,json.dumps(reply)));self.db.commit()
+                    self.db.execute('INSERT INTO signals(request_id,action,fingerprint,reply,applied) VALUES (?,?,?,?,?)',(rid,action,fingerprint,json.dumps(reply),signal_applied));self.db.commit()
             else:raise ValueError('Unknown action')
             self.last_error=None
         except (ValueError,KeyError) as exc:
@@ -350,11 +824,17 @@ class Fleet(Node):
             return
         choice=choose_yield(priority_yield_options(probe['results'],probe.get('priority')),self.last_yielder)
         if not choice:
-            self.last_error='No Nav2-verified traffic yield route; both robots remain safely held'
-            self.record('YIELD_NO_SAFE_ROUTE',{'rejected':probe['rejected'],'priority':probe.get('priority')})
-            if probe.get('proactive') and probe.get('priority'):
-                probe['priority_route_blocked']=True;probe['retry_at']=time.monotonic()+5.
-                self.yield_probe=probe
+            reason='FLEET_DEADLOCK_NO_SAFE_NAV2_YIELD_ROUTE'
+            self.last_error='No Nav2-verified traffic yield route; both robots remain safely held; manual intervention required'
+            self.record('YIELD_NO_SAFE_ROUTE',{'rejected':probe['rejected'],'priority':probe.get('priority'),
+                         'manual_intervention_required':True,'reason':reason})
+            # Keep the existing traffic STOP in force and surface a durable operator state.
+            for robot in ROBOT_IDS:
+                rid=self.core.active.get(robot)
+                task=self.core.tasks.get(rid) if rid else None
+                root=self._root_task(task) or task
+                if root and not root.manual_intervention:
+                    self._manual_intervention(root,reason)
             return
         loser=choice['robot'];winner=next(r for r in ROBOT_IDS if r!=loser)
         self.last_yielder=loser
@@ -509,11 +989,36 @@ class Fleet(Node):
             for handle in self.yield_probe['handles']:handle.cancel_goal_async()
             self.yield_probe['rejected'].append({'reason':'NAV2_PLAN_TIMEOUT'})
             self._finish_yield_probe()
+        zone_position_valid={}
         for r in ROBOT_IDS:
             supervisor_fresh=now-self.status_wall.get(r,-1e9)<2.
             pose_valid=supervisor_fresh and (now-self.pose_wall.get(r,-1e9) < 2.0 and now-self.odom_wall.get(r,-1e9)<1.0)
+            zone_position_valid[r]=pose_valid
             scan_valid=(now-self.scan_wall.get(r,-1e9) < 1.5)
             self.traffic[r]=not (pose_valid and scan_valid)
+        zone_position=self.zone_position_guard.update(
+            {r for r,valid in zone_position_valid.items() if valid},now,
+            self.limits['fleet']['blocked_alert_s'])
+        missing_robots=list(zone_position['missing'])
+        if zone_position['report_intervention']:
+            message='FLEET_ZONE_POSITION_UNAVAILABLE: manual intervention required for '+','.join(missing_robots)
+            self.zone_position_intervention={'required':True,'missing_robot_ids':missing_robots,
+                'reason':'Registered robot position not fresh; corridor entry remains held'}
+            self.last_error=message
+            self.record('ZONE_POSITION_MANUAL_INTERVENTION_REQUIRED',self.zone_position_intervention)
+        elif zone_position['restored']:
+            restored_robots=list(zone_position['restored_missing'])
+            self.record('ZONE_POSITION_STATE_RESTORED',{'restored_robot_ids':restored_robots})
+            if self.zone_position_intervention:
+                prior_message='FLEET_ZONE_POSITION_UNAVAILABLE: manual intervention required for '+','.join(
+                    self.zone_position_intervention['missing_robot_ids'])
+                if self.last_error==prior_message:self.last_error=None
+            self.zone_position_intervention=None
+        self.zone_position_state={'ready':zone_position['ready'],
+            'missing_robot_ids':missing_robots,
+            'manual_intervention_required':zone_position['intervention_required'],
+            'reason':('Registered robot position is not fresh; new corridor entry is held'
+                      if missing_robots else None)}
         health_hold=dict(self.traffic)
         # Fleet-owned zone arbitration and collision separation.
         current_map_poses={r:p for r,p in self.poses.items() if now-self.pose_wall.get(r,-1e9)<2.0}
@@ -523,7 +1028,6 @@ class Fleet(Node):
         if self.arrival_ready and not self.map_change_hold:
             self.arrival_priority.observe(arrival_poses,self.zones.zones,now,
                 self.limits['fleet']['zone_approach_margin_m']+self.limits['dynamic_obstacles']['robot_radius_m'])
-        traffic_conflict=set(self.zones.update(self.poses,self.limits['fleet']['zone_approach_margin_m']))
         # Reciprocal destination occupancy can stop both planners before they move.
         # Treat it as a mutual traffic block only while both missions and poses are fresh.
         goals={r:self.status[r].get('target_pose') for r in ROBOT_IDS}
@@ -532,6 +1036,12 @@ class Fleet(Node):
                    and isinstance(goals[r],(list,tuple)) and len(goals[r])>=2 for r in ROBOT_IDS)
         intent_routes,intent_sources=reservation_intents(current_map_poses,goals,self.route_paths,self.route_context,
             {r:(self.status[r].get('request_id'),tuple(goals[r] or ())) for r in ROBOT_IDS},self.route_wall,now)
+        corridor_priorities={r:(self.core.tasks.get(self.status[r].get('request_id')).received_seq
+            if self.core.tasks.get(self.status[r].get('request_id')) else None) for r in ROBOT_IDS}
+        traffic_conflict=set(self.zones.update(current_map_poses,self.limits['fleet']['zone_approach_margin_m'],
+            routes=intent_routes,body_radius=self.limits['dynamic_obstacles']['robot_radius_m'],
+            priorities=corridor_priorities,
+            all_registered_positions_ready=zone_position['ready']))
         early_zones=[];early_priority=None
         if (not self.map_change_hold and self.preentry_zones and now>=self.preentry_retry_after and active and self.recovery is None and self.yield_probe is None
                 and not self.yield_attempted and not any(health_hold.values())
@@ -573,7 +1083,9 @@ class Fleet(Node):
                 self.traffic[loser]=True
                 if self.recovery.get('proactive') and reserved_winner_clear(current_map_poses,winner,loser,self.zones.zones,self.recovery['reserved_zones'],self.limits['fleet']['robot_separation_m'],self.limits['dynamic_obstacles']['robot_radius_m']):
                     self.traffic[winner]=health_hold[winner]
-                occupied=any(in_bounds(current_map_poses.get(winner),b,.45) for b in self.zones.zones.values())
+                occupied=any((self.zones.owners.get(name)==winner if name in self.zones.axes
+                              else in_bounds(current_map_poses.get(winner),b,.45))
+                             for name,b in self.zones.zones.items())
                 blocked_goal=self.recovery.get('blocked_goal')
                 goal_clear=(not blocked_goal or
                             (winner in current_map_poses and
@@ -619,16 +1131,43 @@ class Fleet(Node):
             self.yield_attempted.update(ROBOT_IDS)
             self.record('PREENTRY_RESERVATION_REQUEST',{'zones':early_zones,'robot_poses':current_map_poses,'priority':early_priority})
             self._start_yield_probe(now,current_map_poses,goals,proactive=True,reserved_zones=early_zones,priority=early_priority)
-        ready={r for r in ROBOT_IDS if self.status[r].get('state') in ('IDLE','COMPLETED','CANCELED') and not self.traffic[r] and self.status[r].get('map_valid') is True and self.status[r].get('nav_ready') is True and self.commands[r].get_subscription_count()>0}
+        ready=set()
+        for r in ROBOT_IDS:
+            dyn=self.dynamic.get(r,{})
+            dynamic_fresh=(now-self.dynamic_wall.get(r,-1e9)<self.limits['safety']['command_timeout_s']
+                           and dyn.get('sensor_fresh') is True and not dyn.get('hold_navigation',False))
+            if (self.status[r].get('state') in ('IDLE','COMPLETED','CANCELED') and not self.traffic[r]
+                    and dynamic_fresh and self.status[r].get('map_valid') is True
+                    and self.status[r].get('nav_ready') is True
+                    and self.commands[r].get_subscription_count()>0):
+                ready.add(r)
+        self._recovery_tick(now,ready)
         def approach_ready(task):
+            kitchen_mode=task.mode in ('KITCHEN_PICKUP','GO_KITCHEN')
+            if kitchen_mode:
+                reserved=any(root.logical_role=='order' and root.loaded and
+                    root.recovery_state in ('RECOVERING','NO_PROGRESS','WAITING_FOR_READY',
+                        'START_OUTCOME_UNCERTAIN','CANCELING','RESETTING','RETURN_QUEUED',
+                        'RETURNING_KITCHEN','MANUAL_INTERVENTION_REQUIRED')
+                    for root in self.core.tasks.values())
+                recovery_return=(task.logical_role=='recovery_return' and task.mode=='GO_KITCHEN')
+                if self.kitchen_busy() or (reserved and not recovery_return):return False
             if task.table is None:return True
             chosen=available_approach(self.destinations,task.table,task.assigned_side or task.side,
                 current_map_poses.get(task.robot),[p for r,p in current_map_poses.items() if r!=task.robot],
                 self.limits['fleet']['robot_separation_m'])
             if chosen is None:return False
             task.assigned_side=chosen;return True
-        task=self.core.dispatch_next(ready,kitchen_free=not self.kitchen_busy(),acceptable=approach_ready)
+        task=self.core.dispatch_next(ready,kitchen_free=True,acceptable=approach_ready,now=time.time())
         if task:
+            root=self._root_task(task)
+            if root:
+                root.active_request_id=task.request_id;root.robot=task.robot;root.state='ASSIGNED'
+                if task.logical_role=='recovery_return':
+                    root.recovery_state='RETURNING_HOME' if task.mode=='GO_HOME' else 'RETURNING_KITCHEN'
+                elif task.logical_role=='attempt':
+                    root.recovery_state='NONE';root.recovery_started_at=None
+                self.save_task(root)
             self.save_task(task)
             self.publish_msg(self.commands[task.robot],{'command':'START','request_id':task.request_id,
                 'robot_id':task.robot,'table':task.table,'mode':task.mode,'side':task.assigned_side or task.side})
@@ -654,7 +1193,8 @@ class Fleet(Node):
                              'status_age_s':max(0.,time.monotonic()-self.status_wall.get(r,0.))}
                              for r,xy in self.poses.items()}})
         snapshot.update({'corridor_arrivals':self.arrival_priority.entries,'map_change_hold':self.map_change_hold,'destinations':sorted(self.table_names),'supervisors':self.status,'robot_poses':self.poses,'traffic_hold':self.traffic,
-                         'last_error':self.last_error,'http_port':self.http_port,'safety':self.safety,'zone_owner':dict(self.zones.owners),'recovery':self.recovery,'dynamic':self.dynamic,'dynamic_events':self.dynamic_events,'navigation_events':self.navigation_events})
+                         'last_error':self.last_error,'http_port':self.http_port,'safety':self.safety,'zone_owner':dict(self.zones.owners),'zone_position_guard':self.zone_position_state,'recovery':self.recovery,'dynamic':self.dynamic,'dynamic_events':self.dynamic_events,'navigation_events':self.navigation_events,
+                         'logical_tasks':self._logical_tasks()})
         self.publish_msg(self.pub,snapshot)
         with self.snapshot_lock:self.latest_status=snapshot
 

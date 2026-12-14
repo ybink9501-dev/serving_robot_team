@@ -132,8 +132,8 @@ class Mission(DynamicMissionMixin,GoalRecoveryMixin,Node):
             return float(tr.x),float(tr.y),yaw(t.transform.rotation)
         except Exception:return None
 
-    def pose_error(self):
-        p=self.robot_pose()
+    def pose_error(self,p=None):
+        if p is None:p=self.robot_pose()
         if p is None or self.target is None:return None
         return distance(p,self.target[:2]), norm_angle(self.target[2]-p[2]),p
 
@@ -356,7 +356,7 @@ class Mission(DynamicMissionMixin,GoalRecoveryMixin,Node):
         now=time.monotonic();p=self.robot_pose()
         moving=self.state in ('GOING_PICKUP','GOING_TABLE','GOING_DIRECT','GOING_KITCHEN','RETURNING_HOME','YIELDING')
         if moving and p and not self.hold:
-            err=self.pose_error()
+            err=self.pose_error(p)
             # Near the goal, Nav2's forward path can require a loop larger
             # than the remaining distance. Transfer once cancellation is
             # acknowledged; final commands still pass through every safety
@@ -380,9 +380,11 @@ class Mission(DynamicMissionMixin,GoalRecoveryMixin,Node):
         else:self.history.clear()
         self.fine_active.publish(Bool(data=bool(self.fine)))
         if self.fine:self.fine_step()
-        report={'robot_id':self.robot,**self.goal_metadata(),'confirmation_pose_valid':bool(self.pose_error() and self.pose_error()[0]<=self.xy_tolerance and abs(self.pose_error()[1])<=self.yaw_tolerance),'state':self.state,'map_valid':self.robot_pose() is not None,
+        report_pose=p if p is not None and not self.fine else self.robot_pose()
+        report_error=self.pose_error(report_pose)
+        report={'robot_id':self.robot,**self.goal_metadata(),'confirmation_pose_valid':bool(report_error and report_error[0]<=self.xy_tolerance and abs(report_error[1])<=self.yaw_tolerance),'state':self.state,'map_valid':report_pose is not None,
                 'request_id':self.request_id,'mode':self.mode,'table':self.table,
-                'target':self.target_name,'reason':self.fail_reason,'fine':self.fine,'nav_paused':self.paused_nav,'dynamic_hold':self.dynamic_hold,'dynamic_stage':self.dynamic_report.get('stage'),'detour_active':self.detour_path is not None,'pose_error':self.pose_error()[:2] if self.pose_error() else None,'target_pose':self.target,'nav_ready':self.nav_ready(),'lifecycle':{name:value[0] for name,value in self.nav_states.items()}}
+                'target':self.target_name,'reason':self.fail_reason,'fine':self.fine,'nav_paused':self.paused_nav,'dynamic_hold':self.dynamic_hold,'dynamic_stage':self.dynamic_report.get('stage'),'detour_active':self.detour_path is not None,'pose_error':report_error[:2] if report_error else None,'target_pose':self.target,'nav_ready':self.nav_ready(),'lifecycle':{name:value[0] for name,value in self.nav_states.items()}}
         self.pub.publish(String(data=json.dumps(report,ensure_ascii=False)))
 
     def fine_step(self):

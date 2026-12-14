@@ -33,8 +33,9 @@ def test_candidate_queries_do_not_preempt_each_other(monkeypatch):
     monkeypatch.setattr(module,'candidate_poses',lambda *a:[(-2.,-2.,0.,False),(-3.,-2.,0.,False)])
     monkeypatch.setattr(module,'yield_goal_clear',lambda *a:True)
     clients={r:Client() for r in ('robot_01','robot_02')}
-    m=SimpleNamespace(yield_generation=0,yield_grid=None,pose_yaw={},pose_history={r:[] for r in clients},
-        zones=SimpleNamespace(zones={}),zone_config={},home_poses=[],yield_planners=clients,
+    m=SimpleNamespace(yield_generation=0,robot_ids=tuple(clients),blocked_since={},yield_grid=None,
+        pose_yaw={},pose_history={r:[] for r in clients},
+        zones=SimpleNamespace(zones={}),zone_config={},home_poses={},yield_planners=clients,
         limits={'fleet':{'robot_separation_m':.9,'zone_approach_margin_m':.45},'dynamic_obstacles':{'detour_plan_timeout_s':5.,'robot_radius_m':.33,'prediction_margin_m':.15}},
         get_clock=lambda:SimpleNamespace(now=lambda:Time()),record=lambda *a:None,finished=0)
     def finish():m.finished+=1;m.yield_probe=None

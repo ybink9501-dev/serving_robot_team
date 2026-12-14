@@ -55,14 +55,15 @@ class Detector(Node):
     @staticmethod
     def stamp(m):return m.header.stamp.sec+m.header.stamp.nanosec*1e-9
     @staticmethod
-    def image(m):
+    def image(m,copy=True):
         if m.encoding in ('rgb8','bgr8'):
             rows=np.frombuffer(m.data,dtype=np.uint8).reshape(m.height,m.step)
             arr=rows[:,:m.width*3].reshape(m.height,m.width,3)
             return arr[:,:,::-1].copy() if m.encoding=='rgb8' else arr.copy()
         dtype=np.dtype('>f4' if m.is_bigendian else '<f4') if m.encoding=='32FC1' else np.dtype('>u2' if m.is_bigendian else '<u2')
         if m.encoding not in ('32FC1','16UC1'):raise ValueError('Unsupported image encoding '+m.encoding)
-        return np.frombuffer(m.data,dtype=dtype).reshape(m.height,m.step//dtype.itemsize)[:,:m.width].copy()
+        image=np.frombuffer(m.data,dtype=dtype).reshape(m.height,m.step//dtype.itemsize)[:,:m.width]
+        return image.copy() if copy else image
     def infer(self):
         done={}
         while self.running:
@@ -82,18 +83,19 @@ class Detector(Node):
                 images=[self.image(rgb) for _,rgb,_,_,_ in jobs]
                 outputs=self.model.predict(images,classes=[0],conf=min(.4,self.confidence),imgsz=640,device=self.device,verbose=False)
                 for (v,rgb,dep,received,info),out in zip(jobs,outputs):
-                    depth=self.image(dep).astype(np.float32)
+                    depth=self.image(dep,copy=False).astype(np.float32,copy=False)
                     if dep.encoding=='16UC1':depth*=.001
                     if depth.shape!=(rgb.height,rgb.width):raise ValueError('RGB and depth are not registered')
                     detections=[];candidates=[]
-                    for box in out.boxes:
-                        x1,y1,x2,y2=map(int,box.xyxy[0].tolist());h,w=depth.shape
-                        x1,x2=max(0,x1),min(w,x2);y1,y2=max(0,y1),min(h,y2)
+                    if len(out.boxes):
                         try:
                             tf=self.tf.lookup_transform('map',self.robot+'/camera_'+v+'_link',Time.from_msg(rgb.header.stamp))
                         except TransformException:
                             tf=self.tf.lookup_transform('map',self.robot+'/'+v+'_camera_link',Time.from_msg(rgb.header.stamp))
                         rot=tf.transform.rotation;tr=tf.transform.translation
+                    for box in out.boxes:
+                        x1,y1,x2,y2=map(int,box.xyxy[0].tolist());h,w=depth.shape
+                        x1,x2=max(0,x1),min(w,x2);y1,y2=max(0,y1),min(h,y2)
                         point=torso_position(depth,(x1,y1,x2,y2),info.k,
                             [rot.x,rot.y,rot.z,rot.w],[tr.x,tr.y,tr.z])
                         (detections if float(box.conf[0])>=self.confidence else candidates).append(point.tolist())

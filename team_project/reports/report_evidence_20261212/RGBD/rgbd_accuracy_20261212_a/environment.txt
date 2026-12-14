@@ -1,0 +1,9 @@
+GZ_PARTITION=cafe_rgbd_accuracy_20261212_a
+ROS_DOMAIN_ID=217
+ROS_LOG_DIR=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/ros_logs
+ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+CAFE_D3_PLUGIN_FILE=/home/dudql/c2_tf_build_20261211/runtime_alias/libcafe_lease_velocity.so
+ROS_HOME=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/ros_home
+CAFE_D3_TTL_MS=400
+CYCLONEDDS_URI=file:///home/dudql/c2_tf_build_20261211/runtime_alias/cyclonedds_c2_20261210.xml
+RMW_IMPLEMENTATION=rmw_cyclonedds_cpp

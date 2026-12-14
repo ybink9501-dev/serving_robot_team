@@ -141,7 +141,9 @@ def setup(context):
         actions += [n('lifecycle_guard'),
                     n('semantic_safety',params=[{'use_sim_time':True,'robot_id':r,'runtime_limits_file':c['limits_file']}]),
                     n('mission',params=[{'use_sim_time':True,'robot_id':r,'waypoints_file':c['waypoints_file'],'state_file':str(Path(c.get('mission_state_directory',str(cfg.parents[2]/'_local_only/missions')))/(r+'.json')),'runtime_limits_file':c['limits_file']}]),
-                    n('rgbd_people',params=[{'use_sim_time':True,'robot_id':r,'weights':c['perception']['weights'],'timeout_s':c['perception']['timeout_s']}])]
+                    Node(package='cafe_autonomy',executable='rgbd_people',namespace=r,
+                         prefix=str(cfg.parents[2]/'_local_only/venv/bin/python'),
+                         parameters=[{'use_sim_time':True,'robot_id':r,'weights':c['perception']['weights'],'timeout_s':c['perception']['timeout_s']}],output='screen')]
     if mode=='operation':
         actions += [Node(package='cafe_autonomy_gazebo',executable='gazebo_truth_evidence',name='gazebo_truth_evidence'),
                     Node(package='cafe_autonomy',executable='fleet',name='cafe_fleet',respawn=True,respawn_delay=2.,parameters=[{'use_sim_time':True,'auto_home_when_idle':c.get('auto_home_when_idle',True),'http_port':c['http_port'],'site_id':identity['site_id'],'profile_revision':identity['profile_revision'],'database_path':c['database_path'],'runtime_limits_file':c['limits_file'],'zones_file':c['zones_file'],'waypoints_file':c['waypoints_file']}],output='screen'),

@@ -88,18 +88,21 @@ class Tracks:
         # Match the full sensor batch with minimum total displacement.
         # Dummy columns allow genuinely new objects; their penalty ensures
         # valid existing matches win before a new identity is allocated.
-        candidates={}
+        candidates={};candidate_distances={}
         for index,observation in enumerate(observations):
             x,y,radius,label=observation[:4]
             entity_id=observation[4] if len(observation)>4 else None
             if not all(math.isfinite(v) for v in (x,y,radius)) or radius<0:continue
-            choices=[key for key,tr in self.items.items()
-                     if (label=='robot')==(tr.label=='robot')
-                     and (entity_id is None or tr.entity_id in (None,entity_id))
-                     and ((entity_id is not None and tr.entity_id==entity_id)
-                          or distance((x,y),(tr.x,tr.y))<self.cfg['association_m'])]
-            candidates[index]=sorted(choices,key=lambda key:(distance((x,y),
-                                  (self.items[key].x,self.items[key].y)),key))
+            row_distances={}
+            for key,tr in self.items.items():
+                if (label=='robot')!=(tr.label=='robot'):continue
+                if entity_id is not None and tr.entity_id not in (None,entity_id):continue
+                displacement=distance((x,y),(tr.x,tr.y))
+                if ((entity_id is not None and tr.entity_id==entity_id)
+                        or displacement<self.cfg['association_m']):
+                    row_distances[key]=displacement
+            candidate_distances[index]=row_distances
+            candidates[index]=sorted(row_distances,key=lambda key:(row_distances[key],key))
         matches={}
         observation_ids=list(candidates);track_ids=list(self.items)
         if observation_ids and track_ids:
@@ -107,8 +110,8 @@ class Tracks:
             costs=np.full((len(observation_ids),len(track_ids)+len(observation_ids)),penalty)
             for row,index in enumerate(observation_ids):
                 for col,key in enumerate(track_ids):
-                    costs[row,col]=(distance(observations[index],(self.items[key].x,self.items[key].y))
-                                    if key in candidates[index] else penalty*2)
+                    costs[row,col]=(candidate_distances[index][key]
+                                    if key in candidate_distances[index] else penalty*2)
             rows,cols=linear_sum_assignment(costs)
             for row,col in zip(rows,cols):
                 if col<len(track_ids) and costs[row,col]<penalty:

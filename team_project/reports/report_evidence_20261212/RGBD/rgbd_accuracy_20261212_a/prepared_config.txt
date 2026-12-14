@@ -1,0 +1,7 @@
+world_file=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/cafe_shared_world.sdf
+map_yaml=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/maps/stores/demo_store/team_lidar_complete.yaml
+limits_file=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/config/integration/runtime_limits.yaml
+waypoints_file=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/config/integration/waypoints.yaml
+zones_file=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/config/integration/zones.yaml
+database_path=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/_local_only/runtime/c2_d3v2_shared_test/fleet.sqlite3
+mission_state_directory=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/_local_only/runtime/c2_d3v2_shared_test/missions

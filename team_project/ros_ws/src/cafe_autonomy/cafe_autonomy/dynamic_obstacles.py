@@ -5,6 +5,7 @@ Uses immutable SLAM occupancy to reject known furniture/walls. Never consumes
 Gazebo pose truth. Temporary obstacles are published only into Nav2 costmaps.
 """
 import json,math,time
+from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from collections import deque
@@ -28,6 +29,11 @@ from .static_reference import register_static,closest,static_echo
 
 
 def yaw(q):return math.atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z))
+
+
+@lru_cache(maxsize=8)
+def _scan_angles(count, angle_min, angle_increment):
+    return angle_min + np.arange(count) * angle_increment
 
 
 def foreground_clusters(points, beam_indices, max_gap, minimum_points):
@@ -61,7 +67,7 @@ class DynamicObstacles(Node):
         self.alignment=[self.declare_parameter('alignment_'+k,0.).value for k in ('x','y','yaw')]
         if world:self.load_static_world(world)
         self.grid=None;self.map_meta=None;self.people=[];self.people_wall=0.;self.person_candidates=[];self.candidates_wall=0.;self.corroborated_people_count=0;self.perception_fresh=False;self.perception_wall=0.
-        self.scan_wall=0.;self.contact_wall={i:0. for i in range(3)};self.contact_pairs={i:set() for i in range(3)};self.front_clear=0.;self.scan=None;self.scan_pose=None
+        self.scan_wall=0.;self.contact_wall={i:0. for i in range(3)};self.contact_pairs={i:set() for i in range(3)};self.front_clear=0.;self.scan=None;self.scan_pose=None;self.scan_angles=None;self.scan_ranges=None;self.scan_cache_msg=None
         self.active=False;self.path=[];self.path_history=deque();self.target=None;self.cmd=0.;self.angular_cmd=0.;self.odom_speed=0.;self.last_leg=None
         self.last_pose=None;self.last_observe=-1e9
         self.status=self.create_publisher(String,'dynamic_safety',10)
@@ -201,8 +207,9 @@ class DynamicObstacles(Node):
             laser=self.pose(msg.header.frame_id,Time.from_msg(msg.header.stamp));robot=self.pose(self.robot+'/base_footprint');motion_frame=self.pose(self.robot+'/odom',Time.from_msg(msg.header.stamp))
         except Exception:return
         self.scan_wall=time.monotonic();self.scan=msg;self.scan_pose=laser;self.last_pose=robot
-        angles=msg.angle_min+np.arange(len(msg.ranges))*msg.angle_increment
+        angles=_scan_angles(len(msg.ranges),msg.angle_min,msg.angle_increment)
         ranges=np.array(msg.ranges,dtype=float)
+        self.scan_angles=angles;self.scan_ranges=ranges;self.scan_cache_msg=msg
         front_angles=np.arctan2(np.sin(angles+laser[2]-robot[2]),np.cos(angles+laser[2]-robot[2]))
         forward=(np.abs(front_angles)<self.cfg['front_clear_half_angle_rad'])&(ranges>=msg.range_min)
         self.front_clear=min(msg.range_max,float(np.min(ranges[forward]))) if np.any(forward) else 0.
@@ -312,29 +319,40 @@ class DynamicObstacles(Node):
             if age<0. or age>self.cfg['source_timeout_s']:return False
         x,y,a=self.scan_pose;angle=math.atan2(tr.y-y,tr.x-x)-a
         angle=math.atan2(math.sin(angle),math.cos(angle))
+        scan_is_cached=getattr(self,'scan_cache_msg',None) is self.scan
+        scan_angles=self.scan_angles if scan_is_cached else _scan_angles(len(self.scan.ranges),self.scan.angle_min,self.scan.angle_increment)
+        scan_ranges=self.scan_ranges if scan_is_cached else np.asarray(self.scan.ranges,dtype=float)
         index=int(round((angle-self.scan.angle_min)/self.scan.angle_increment))
-        if not 0<=index<len(self.scan.ranges):return False
-        observed=self.scan.ranges[index]
+        if not 0<=index<len(scan_ranges):return False
+        observed=scan_ranges[index]
         center_distance=distance((x,y),(tr.x,tr.y))
         # A gap through the centre is insufficient: the observed fan must
         # cover the old footprint and every sampled ray must see beyond it.
         required=center_distance+tr.radius+self.cfg['clear_ray_margin_m']
         if center_distance>tr.radius and self.scan.range_max>=required:
             width=math.asin(min(1.,tr.radius/center_distance))
-            angles=self.scan.angle_min+np.arange(len(self.scan.ranges))*self.scan.angle_increment
-            difference=np.arctan2(np.sin(angles-angle),np.cos(angles-angle))
-            selected=np.abs(difference)<=width+1e-9
-            distances=np.asarray(self.scan.ranges,dtype=float)[selected]
-            expected=max(3,int(math.floor(2*width/abs(self.scan.angle_increment))))
+            ray_step=abs(self.scan.angle_increment)
+            # Cover the original footprint's half-bin angular uncertainty by
+            # checking an expanded circle, not by relaxing the coverage test.
+            # Every selected ray must clear this larger envelope plus the same
+            # configured clearance margin.
+            verification_width=width+ray_step*.5
+            if verification_width>=math.pi*.5:return False
+            verification_radius=center_distance*math.sin(verification_width)
+            if self.scan.range_max<center_distance+verification_radius+self.cfg['clear_ray_margin_m']:return False
+            difference=np.arctan2(np.sin(scan_angles-angle),np.cos(scan_angles-angle))
+            selected=np.abs(difference)<=verification_width+1e-9
+            distances=scan_ranges[selected]
+            expected=max(3,int(math.floor(2*width/ray_step)))
             fan=difference[selected]
-            covered=(len(fan)>0 and np.min(fan)<=-width+abs(self.scan.angle_increment)*.5
-                     and np.max(fan)>=width-abs(self.scan.angle_increment)*.5)
-            # Each ray has its own far intersection with the old body.
-            # Using centre+radius for every ray incorrectly treats a wall
-            # beyond a tangential edge as an occluder of the whole person.
+            covered=(len(fan)>0 and np.min(fan)<=-width+ray_step*.5
+                     and np.max(fan)>=width-ray_step*.5)
+            # Each ray has its own far intersection with the expanded body.
+            # This keeps the existing 0.15 m clearance requirement and adds
+            # spatial allowance for the finite angular sampling interval.
             delta=difference[selected]
             perpendicular=center_distance*np.sin(delta)
-            far=center_distance*np.cos(delta)+np.sqrt(np.maximum(0.,tr.radius**2-perpendicular**2))
+            far=center_distance*np.cos(delta)+np.sqrt(np.maximum(0.,verification_radius**2-perpendicular**2))
             required_per_ray=far+self.cfg['clear_ray_margin_m']
             clear=distances>required_per_ray
             if hasattr(tr,'id'):
@@ -396,8 +414,9 @@ class DynamicObstacles(Node):
                         points.append([px+(radius+padding)*math.cos(a),py+(radius+padding)*math.sin(a),.3])
                     points.append([px,py,.3])
         self.cloud.publish(create_cloud_xyz32(header,points))
-        self.status.publish(String(data=json.dumps(report)))
-        self.log.write(json.dumps(report)+'\n');self.log.flush()
+        payload=json.dumps(report)
+        self.status.publish(String(data=payload))
+        self.log.write(payload+'\n');self.log.flush()
     def destroy_node(self):self.log.close();return super().destroy_node()
 
 

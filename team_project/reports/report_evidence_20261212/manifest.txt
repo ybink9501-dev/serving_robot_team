@@ -1,0 +1,228 @@
+사람 시뮬레이션 최종 보완 자료 manifest
+작성일: 2026-12-12 (Asia/Seoul)
+목적: [사람시뮬레이션] 이동 및 시험환경 보고서 보완용 기존 자료 사본
+원칙: 원본 유지. RGB는 크기 변경·재압축·주석·Box 추가 없이 바이트 단위 사본. 이번 작업에서 시험 또는 계측 실행 안 함.
+RGB 실행명: rgbd_accuracy_20261212_a; 두 파일의 Gazebo simulation stamp는 164.300000000 s.
+
+[RGBD\rgbd_accuracy_20261212_a\robot_01_164_300000000.png]
+Description: 원본 RGB; Robot 01 camera_front (frame robot_01/camera_front_link), sim stamp 164.300000000 s
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\rgb_samples\robot_01_164_300000000.png
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\robot_01_164_300000000.png
+Bytes: 9555
+SHA256: 6672BE6C9FF5E2D88E3ECEF4829DCEAE813A001BCA488691CF567543D27E5BFF
+
+[RGBD\rgbd_accuracy_20261212_a\robot_02_164_300000000.png]
+Description: 원본 RGB; Robot 02 camera_front (frame robot_02/camera_front_link), sim stamp 164.300000000 s
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\rgb_samples\robot_02_164_300000000.png
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\robot_02_164_300000000.png
+Bytes: 27283
+SHA256: 930DFD8D5A99AC0626E48ABB0E3709294B7F030DA6CC03645A4432B77E1A4CD8
+
+[RGBD\rgbd_accuracy_20261212_a\environment.txt]
+Description: RGB-D 실행 환경
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\environment.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\environment.txt
+Bytes: 524
+SHA256: 25EFAB4A64226C17397103CDA8718FC37F90096055C44734E872729F39B26BE4
+
+[RGBD\rgbd_accuracy_20261212_a\input_hashes.txt]
+Description: 실행 입력 해시
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\input_hashes.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\input_hashes.txt
+Bytes: 479
+SHA256: D64481B255423B5A310FDFC845C786857E1B44BB30D2064ECFC1404F68C4FF9D
+
+[RGBD\rgbd_accuracy_20261212_a\prepared_config.txt]
+Description: World/map/config 경로
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\prepared_config.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\prepared_config.txt
+Bytes: 855
+SHA256: B61C708B2C8450FEB8775B2AFC1CD015E9DCCD3CA62AE10D2796A9DB6DC79F94
+
+[RGBD\rgbd_accuracy_20261212_a\spawn_request.txt]
+Description: 사람 생성 요청 및 Manager 응답
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\spawn_request.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\spawn_request.txt
+Bytes: 801
+SHA256: A483D1140076AACC43D722483DE219A843DA56516753AE79615AC0813012C073
+
+[RGBD\rgbd_accuracy_20261212_a\launch_processes.txt]
+Description: 실제 공용 Launch 프로세스 기록
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\launch_processes.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\launch_processes.txt
+Bytes: 2892
+SHA256: 5B087B82D787145605506DAEFD54FED4E117A2C1ABEE2DAFC3E08ABEA18CF2DF
+
+[RGBD\rgbd_accuracy_20261212_a\collector.log]
+Description: RGB-D 수집기 종료 기록
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\collector.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\collector.log
+Bytes: 1123
+SHA256: F029E611B184CB7487255C18F80A2A8622D5DF293E9C8F11994E376752834A32
+
+[RGBD\rgbd_accuracy_20261212_a\shared_evidence.jsonl]
+Description: RGB 표본 frame/stamp 및 기존 통합 증거
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\shared_evidence.jsonl
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\shared_evidence.jsonl
+Bytes: 2270655
+SHA256: 0E6DFF6698448C9936EE402E1AE4EC049A568E7B3B00D347100508D4B5EF4BFD
+
+[RGBD\rgbd_accuracy_20261212_a\launch.log]
+Description: 공용 실행 Launch 및 카메라 브리지 로그
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\lease_lowrtf_isolated_20261208\logs\rgbd_accuracy_20261212_a\launch.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\RGBD\rgbd_accuracy_20261212_a\launch.log
+Bytes: 1795139
+SHA256: 2D022BF206BDACF4F8CD11249120FE81E988467683DB06EE86E098A7D507FE47
+
+[Cyclone_TF_Manager\cyclonedds_c2_20261210.xml]
+Description: 격리 Cyclone DDS XML; ParticipantIndex auto, MaxAutoParticipantIndex 64
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\cyclonedds_c2_20261210.xml
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Cyclone_TF_Manager\cyclonedds_c2_20261210.xml
+Bytes: 482
+SHA256: F2BB5B35937624C5D84571558D0B82438E729DDA4094CECB13369A97F2239B68
+
+[Cyclone_TF_Manager\tf2_robot01_cyclone_participant64.log]
+Description: C2 Cyclone TF 조회 Robot 01
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\tf2_robot01_cyclone_participant64.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Cyclone_TF_Manager\tf2_robot01_cyclone_participant64.log
+Bytes: 3757
+SHA256: F864435C61FB69E7D55D27B5AB48C5D52C939A9E9A9EF8715FC88B2161ECFE7C
+
+[Cyclone_TF_Manager\tf2_robot02_cyclone_participant64.log]
+Description: C2 Cyclone TF 조회 Robot 02
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\tf2_robot02_cyclone_participant64.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Cyclone_TF_Manager\tf2_robot02_cyclone_participant64.log
+Bytes: 3767
+SHA256: EF821DB1BB034A70C44401F3B26F80C471223DBC52BEEB12A1ADB86ED2E38D01
+
+[Cyclone_TF_Manager\c2_only_cyclone_participant64.log]
+Description: C2 단독 Cyclone 실행
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\c2_only_cyclone_participant64.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Cyclone_TF_Manager\c2_only_cyclone_participant64.log
+Bytes: 66630
+SHA256: 12884500E542CF508B230F77C3783D580636A71240E2AC06F6A8BA9D4E2AAF81
+
+[Cyclone_TF_Manager\c2_d3v2_cyclone_integrated_retry.log]
+Description: Cyclone 공용 C2+D3V2 통합 실행
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\c2_d3v2_cyclone_integrated_retry.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Cyclone_TF_Manager\c2_d3v2_cyclone_integrated_retry.log
+Bytes: 69297
+SHA256: 314CBADCA83F235448F96BB6933FE1CD76F2DFC99D6F4AA7B11105EB019F523E
+
+[Cyclone_TF_Manager\cyclone_integrated_nodes.txt]
+Description: 공용 실행에서 확인된 노드 목록
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\cyclone_integrated_nodes.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Cyclone_TF_Manager\cyclone_integrated_nodes.txt
+Bytes: 1560
+SHA256: 361AABEE2E92D2C64F7893F671F4ACF3ED8210B8EECCB6B3B476BA60643AAE73
+
+[Manager_People\shared_people_robot_function_alias_20261211.log]
+Description: 공용 Manager/사람 기능 실행 로그
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\shared_people_robot_function_alias_20261211.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Manager_People\shared_people_robot_function_alias_20261211.log
+Bytes: 97417
+SHA256: 5A4EB43BE64AA4115A7783CE600126C1BAA999466B66517C3958F3B60C3B18B6
+
+[Manager_People\people_status_before_spawn_20261211.txt]
+Description: 생성 전 Manager 상태
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\people_status_before_spawn_20261211.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Manager_People\people_status_before_spawn_20261211.txt
+Bytes: 144
+SHA256: 57B88297B0C4DB05A3A0D3B357F897BCC258B2FD1CD767549098DDFA962E8AB8
+
+[Manager_People\people_spawn_command_alias_20261211.txt]
+Description: 기존 사람 spawn 명령
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\people_spawn_command_alias_20261211.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Manager_People\people_spawn_command_alias_20261211.txt
+Bytes: 113
+SHA256: C71E72A7AF5DA1C8FDC6C8649A6E63A114A16A9F1CF309191CFA973FE3377000
+
+[Manager_People\people_status_motion_alias_20261211.txt]
+Description: Manager 상태와 사람 이동 명령 상태
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\people_status_motion_alias_20261211.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Manager_People\people_status_motion_alias_20261211.txt
+Bytes: 11489
+SHA256: CD4C822BF03DC6D04CC5F198F23DBAA90EEBF4D4B30E13AB7500DC9C6A5F56D4
+
+[Manager_People\people_cleanup_command_20261211.txt]
+Description: 기존 Manager cleanup 명령
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\people_cleanup_command_20261211.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Manager_People\people_cleanup_command_20261211.txt
+Bytes: 91
+SHA256: F0CCBF36724809BFE11DDD95F101C19824026599C342833D63167F95B255C363
+
+[Manager_People\people_cleanup_status_20261211.txt]
+Description: cleanup 이후 Manager 상태
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\logs\people_cleanup_status_20261211.txt
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Manager_People\people_cleanup_status_20261211.txt
+Bytes: 1220
+SHA256: 4871DBFB30F55F9F64E8725EF7C7EC136DBC24B151F1B8E091F7245E663F7E9A
+
+[Robot_Missions_HOME\home_capture.jsonl]
+Description: 기존 Fleet/Nav2 임무 및 HOME 캡처
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2\home_capture.jsonl
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\home_capture.jsonl
+Bytes: 1853365
+SHA256: A225E389A26A9E39CFB5A9070889D2929EADC3C37335C9A18F60DC40CC76BAD1
+
+[Robot_Missions_HOME\baseline_robot_01_mission.json]
+Description: Robot 01 GO_KITCHEN 및 GO_HOME 최종 COMPLETED 기록
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\missions\robot_01.json
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\baseline_robot_01_mission.json
+Bytes: 944
+SHA256: 438CE6A7B8088D6178454CE6CCF2C486991075B26646F9D7BEDDFE944961A75D
+
+[Robot_Missions_HOME\baseline_robot_02_mission.json]
+Description: Robot 02 GO_KITCHEN 및 GO_HOME 최종 COMPLETED 기록
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2_tf_baseline_20261210\missions\robot_02.json
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\baseline_robot_02_mission.json
+Bytes: 958
+SHA256: 18E57815D00028F3DF2B285844A4187E337B320E2233DFBAD7FC3231D29A4609
+
+[Robot_Missions_HOME\launch_c2.log]
+Description: 기존 C2 Fleet/Nav2 실행 로그
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2\logs\launch_c2.log
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\launch_c2.log
+Bytes: 118417
+SHA256: 176C0A9D64D42F7E76D48294DF34886EF528D78E1C64C5FC3E7E5FEB0BC8D9A5
+
+[Robot_Missions_HOME\actual_capture.jsonl]
+Description: 임무 진행 및 두 로봇 runtime 상태 캡처
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2\logs\actual_capture.jsonl
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\actual_capture.jsonl
+Bytes: 1516757
+SHA256: 834B496A66FD221335E53DE3E85C7752B238E15F81D2F49865A49396B1ECD9A7
+
+[Robot_Missions_HOME\after_load_capture.jsonl]
+Description: 기존 임무 진행 상태 캡처
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2\logs\after_load_capture.jsonl
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\after_load_capture.jsonl
+Bytes: 1770768
+SHA256: 4669C7953DEA8A2135871F7106D21FFED5F3C850F25DAA6332867A418ED66E14
+
+[Robot_Missions_HOME\after_delete_capture.jsonl]
+Description: 임무 후 runtime 상태 캡처
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2\logs\after_delete_capture.jsonl
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\after_delete_capture.jsonl
+Bytes: 974436
+SHA256: C54E44D4CAE50624056E5D8978274FFC9329E1A7F3C76060B7334762BCE8F124
+
+[Robot_Missions_HOME\final_status.jsonl]
+Description: 최종 Fleet 및 안전 상태 캡처
+Original: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\c2_ros_isolated_20261204\validation\gazebo_20261205\c2\_local_only\runtime\c2\logs\final_status.jsonl
+Copy: C:\Users\dudql\OneDrive\문서\ChatGPT\it교육 2\report_evidence_20261212\Robot_Missions_HOME\final_status.jsonl
+Bytes: 104538
+SHA256: 6F84B193A311EFCB2D46F9B7415061EA9CBFAD27F96CF8D898184D743BE4A995
+
+추가 시각자료 및 interaction_20261212_d 기록
+미보존: YOLO Bounding Box 오버레이 영상, Depth 영상, 공용 Gazebo에서 두 로봇·사람이 함께 보이는 화면, interaction_20261212_d 상호 회피 화면 및 해당 실행의 주요 상태 기록. 확인된 기존 저장 위치에는 파일이 없어 복사하지 않았으며, 생성·재실행하지 않음.
+RGB 확인: rgbd_accuracy_20261212_a/rgb_samples에는 총 97개 PNG가 있었고, 요청된 두 원본만 복사함. shared_evidence.jsonl의 rgb_image_sample 이벤트에서 Robot 01/02 camera_front_link와 stamp [164, 300000000]을 확인함.
+Cyclone/TF/Manager 자료: 기존 Cyclone XML, 양 로봇 tf2_echo, C2 단독 및 공용 통합 로그, Manager/사람 기능 기록 포함.
+임무/HOME 자료: Fleet 캡처와 양 로봇의 GO_HOME 최종 COMPLETED mission JSON 포함.
+
+주의: interaction_20261212_d의 접근·회피 상태는 이번 전달 묶음에 넣을 원본 실행 기록을 찾지 못해 미보존으로 남김.
+
+RGB 원본별 메타데이터 (shared_evidence.jsonl의 rgb_image_sample):
+- robot_01_164_300000000.png: execution=rgbd_accuracy_20261212_a; robot=robot_01; camera=front; frame=robot_01/camera_front_link; sim stamp=164.300000000 s; wall_monotonic_ns=613839083807; encoding=rgb8; 320x240. recorded WSL save path=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/logs_link/rgb_samples/robot_01_164_300000000.png.
+- robot_02_164_300000000.png: execution=rgbd_accuracy_20261212_a; robot=robot_02; camera=front; frame=robot_02/camera_front_link; sim stamp=164.300000000 s; wall_monotonic_ns=613811255643; encoding=rgb8; 320x240. recorded WSL save path=/home/dudql/c2_tf_build_20261211/shared_run/rgbd_accuracy_20261212_a/logs_link/rgb_samples/robot_02_164_300000000.png.
+wall_monotonic_ns는 수집 프로세스의 monotonic 시계값이며 UTC 시각으로 변환하지 않음.

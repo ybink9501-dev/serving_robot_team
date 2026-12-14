@@ -1,6 +1,7 @@
 """HTTP gateway contract tests. These are simulated Fleet tests, not Gazebo evidence."""
 import copy
 import sys
+import json
 import threading
 from pathlib import Path
 import pytest
@@ -41,7 +42,10 @@ class SimulatedFleet:
                 reason = home_refusal(robot, {k:vars(t) for k,t in self.core.tasks.items()},
                                       self.supervisors, self.poses[robot], (0.,0.) if robot=='robot_01' else (5.6,0.), .1, self.core.queue)
                 if reason: return dict(ok=False, action=action, request_id=rid, error=reason)
-            task,new = self.core.submit(rid,wire.get('table'),robot,mode,wire.get('side','auto'))
+            assignment=wire.get('assignment_mode','manual' if wire.get('robot_id') else 'auto')
+            task,new = self.core.submit(rid,wire.get('table'),robot,mode,wire.get('side','auto'),
+                auto_assign=(assignment=='auto'),requested_robot=(None if assignment=='auto' else robot),
+                logical_id=wire.get('client_task_id') or rid)
             reply = dict(ok=True,action=action,request_id=rid,new=new,robot_id=robot)
         else:
             key = (rid,action)
@@ -84,6 +88,61 @@ def pair(tmp_path):
 
 def order(mode='DELIVER_DIRECT',client='client-one'):
     return dict(type='SERVE',mode=mode,destination_id='table_03',client_request_id=client)
+
+
+def test_manual_assignment_is_validated_and_forwarded_without_changing_home(pair):
+    g,s,_=pair
+    request=order(client='manual-robot-02')
+    request.update(assignment_mode='manual',robot_id='robot_02')
+    task,new=g.create(request)
+    assert new and task['assignment_mode']=='manual'
+    assert task['requested_robot_id']=='robot_02'
+    g.pump()
+    wire=next(item for item in s.calls if item['action']=='SUBMIT')
+    assert wire['assignment_mode']=='manual'
+    assert wire['robot_id']=='robot_02'
+    assert wire['client_task_id']==task['task_id']
+    assert s.core.tasks[task['request_id']].robot=='robot_02'
+
+    bad=order(client='manual-invalid')
+    bad.update(assignment_mode='manual',robot_id='robot_99')
+    with pytest.raises(Problem,match='INVALID_ROBOT_ID'):
+        g.create(bad)
+
+
+def test_automatic_assignment_contract_remains_robot_id_free(pair):
+    g,s,_=pair
+    task,_=g.create(order(client='auto-assignment'))
+    g.pump()
+    wire=next(item for item in s.calls if item.get('request_id')==task['request_id'])
+    assert wire['assignment_mode']=='auto'
+    assert 'robot_id' not in wire
+
+
+def test_pre_assignment_mode_automatic_order_remains_idempotent(pair):
+    g,_,_=pair
+    request=order(client='legacy-auto-order')
+    task,_=g.create(request)
+    legacy_fp=json.dumps([g.profile['profile_revision'],request['mode'],request['destination_id']])
+    g.db.execute('UPDATE orders SET fingerprint=? WHERE id=?',(legacy_fp,task['task_id']))
+    g.db.commit()
+    replay,created=g.create(request)
+    assert not created
+    assert replay['task_id']==task['task_id']
+
+
+def test_fleet_core_manual_pin_and_auto_alternate_after_prestart_rejection():
+    core=FleetCore()
+    pinned,_=core.submit('manual-pinned','table_01','robot_02',auto_assign=False,
+                         requested_robot='robot_02',logical_id='manual-pinned')
+    assert core.dispatch_next({'robot_01','robot_02'}).robot=='robot_02'
+
+    retry=FleetCore()
+    task,_=retry.submit('auto-retry','table_01','robot_01',auto_assign=True,logical_id='auto-retry')
+    task.attempted_robots.append('robot_01')
+    selected=retry.dispatch_next({'robot_01','robot_02'})
+    assert selected.request_id=='auto-retry'
+    assert selected.robot=='robot_02'
 
 
 def test_same_order_concurrently_is_one_logical_execution(pair):

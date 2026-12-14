@@ -125,29 +125,47 @@ class Gateway:
         with self.lock, self.db:
             if not isinstance(body, dict) or body.get('type') != 'SERVE':
                 raise Problem('BAD_BODY', 422)
-            if any(k in body for k in ('robot_id', 'x', 'y', 'pose', 'goal', 'position')):
+            if any(k in body for k in ('x', 'y', 'pose', 'goal', 'position')):
                 raise Problem('FORBIDDEN_FIELD', 422)
             client, mode, table = body.get('client_request_id'), body.get('mode'), body.get('destination_id')
+            assignment = body.get('assignment_mode', 'manual' if body.get('robot_id') else 'auto')
+            robot = body.get('robot_id')
+            if assignment not in ('auto', 'manual'):
+                raise Problem('INVALID_ASSIGNMENT_MODE', 422)
+            if assignment == 'manual':
+                if robot not in self.profile['robots']:
+                    raise Problem('INVALID_ROBOT_ID', 422)
+            elif robot is not None:
+                raise Problem('ROBOT_ID_REQUIRES_MANUAL_ASSIGNMENT', 422)
             if not isinstance(client, str) or not 1 <= len(client) <= 128:
                 raise Problem('BAD_REQUEST_ID', 422)
             if mode not in MODES or table not in self.tables:
                 raise Problem('INVALID_MISSION', 422)
-            fp = json.dumps([self.profile['profile_revision'], mode, table])
+            fp = json.dumps([self.profile['profile_revision'], mode, table, assignment, robot])
             old = self.db.execute('SELECT fingerprint,data FROM orders WHERE client=?', (client,)).fetchone()
             if old:
-                if old[0] != fp:
+                # Preserve idempotent retries for automatic orders persisted before
+                # assignment_mode was added to the request fingerprint.
+                legacy_auto_fp = json.dumps([self.profile['profile_revision'], mode, table])
+                if old[0] != fp and not (assignment == 'auto' and robot is None and old[0] == legacy_auto_fp):
                     raise Problem('REQUEST_ID_CONFLICT')
                 return json.loads(old[1]), False
             self.require_ready()
             tid = 'task-' + uuid.uuid4().hex[:24]
             rid = 'backend-' + self.profile['site_id'] + '-' + uuid.uuid4().hex
             now = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + '.000Z'
-            task = dict(task_id=tid, client_request_id=client, request_id=rid, type='SERVE',
-                        mode=mode, destination_id=table, robot_id=None, status='QUEUED',
-                        submission='PENDING', created_at=now, updated_at=now,
-                        profile_revision=self.profile['profile_revision'], mission_phase=None)
+            task = dict(task_id=tid, client_request_id=client, request_id=rid, request_ids=[rid],
+                        client_task_id=tid, type='SERVE', mode=mode, destination_id=table,
+                        assignment_mode=assignment, requested_robot_id=robot, robot_id=None,
+                        status='QUEUED', submission='PENDING', created_at=now, updated_at=now,
+                        profile_revision=self.profile['profile_revision'], mission_phase=None,
+                        recovery_state='NONE', recovery_history=[], manual_intervention=None)
             self.db.execute('INSERT INTO orders VALUES (?,?,?,?)', (tid, client, fp, json.dumps(task)))
-            self.enqueue('submit:' + rid, dict(action='SUBMIT', request_id=rid, mode=mode, table=table, side='auto'))
+            wire = dict(action='SUBMIT', request_id=rid, mode=mode, table=table, side='auto',
+                        assignment_mode=assignment, client_task_id=tid)
+            if assignment == 'manual':
+                wire['robot_id'] = robot
+            self.enqueue('submit:' + rid, wire)
             return task, True
 
     def get_task(self, tid):
@@ -258,24 +276,43 @@ class Gateway:
                     except (OSError, ValueError, TypeError):
                         self.db.execute("UPDATE outbox SET state='UNKNOWN' WHERE key=?", (key,))
                 for task in self.rows():
-                    ack = self.db.execute('SELECT state,reply FROM outbox WHERE key=?', ('submit:' + task['request_id'],)).fetchone()
+                    original_rid = task.get('request_ids', [task['request_id']])[0]
+                    ack = self.db.execute('SELECT state,reply FROM outbox WHERE key=?', ('submit:' + original_rid,)).fetchone()
                     task['submission'] = ack[0]
                     if ack[0] == 'REJECTED':
                         task['detail'] = json.loads(ack[1]).get('error', 'REJECTED')
                         task['status'] = 'FAILED'
-                    live = snapshot.get('requests', {}).get(task['request_id'])
-                    if live:
-                        task['robot_id'] = live['robot']
-                        phase = snapshot.get('supervisors', {}).get(live['robot'], {})
-                        task['mission_phase'] = phase.get('state') if phase.get('request_id') == task['request_id'] else None
-                        # Never infer completion from IDLE, a HOME id, or an HTTP acknowledgement.
-                        if live['state'] in ('QUEUED', 'ASSIGNED', 'RUNNING', *TERMINAL):
-                            task['status'] = live['state']
-                        task['received_seq'] = live.get('received_seq')
+                    logical = snapshot.get('logical_tasks', {}).get(task['task_id'])
+                    if logical:
+                        active_rid = logical.get('request_id') or task['request_id']
+                        if active_rid not in task.setdefault('request_ids', []):
+                            task['request_ids'].append(active_rid)
+                        task['request_id'] = active_rid
+                        task['robot_id'] = logical.get('robot_id') or task.get('robot_id')
+                        task['status'] = logical.get('status', task['status'])
+                        task['mission_phase'] = logical.get('mission_phase')
+                        task['recovery_state'] = logical.get('recovery_state', 'NONE')
+                        task['recovery_history'] = logical.get('history', [])
+                        task['manual_intervention'] = logical.get('manual_intervention')
+                        task['detail'] = logical.get('failure_reason')
+                    else:
+                        live = snapshot.get('requests', {}).get(task['request_id'])
+                        if live:
+                            task['robot_id'] = live['robot']
+                            phase = snapshot.get('supervisors', {}).get(live['robot'], {})
+                            task['mission_phase'] = phase.get('state') if phase.get('request_id') == task['request_id'] else None
+                            # Never infer completion from IDLE, a HOME id, or an HTTP acknowledgement.
+                            if live['state'] in ('QUEUED', 'ASSIGNED', 'RUNNING', *TERMINAL):
+                                task['status'] = live['state']
+                            task['received_seq'] = live.get('received_seq')
                     task['updated_at'] = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + '.000Z'
                     self.save(task)
 
-    def robots(self):
+    def robots(self, tasks=None, ready=None):
+        if tasks is None:
+            tasks = self.rows()
+        if ready is None:
+            ready = self.ready()
         result = []
         for robot in self.profile['robots']:
             st = self.remote.get('supervisors', {}).get(robot, {})
@@ -286,13 +323,13 @@ class Gateway:
             known = ('IDLE', 'COMPLETED', 'CANCELED', 'GOING_PICKUP', 'GOING_TABLE', 'GOING_DIRECT',
                      'GOING_KITCHEN', 'WAIT_LOAD', 'WAIT_HANDOVER', 'WAIT_COLLECTION', 'RETURNING_HOME',
                      'RECOVERY_WAIT', 'YIELDING', 'YIELD_WAIT', 'ERROR')
-            online = self.ready() and pose.get('pose_age_s', 999) < 1. and pose.get('status_age_s', 999) < 2.
+            online = ready and pose.get('pose_age_s', 999) < 1. and pose.get('status_age_s', 999) < 2.
             state = ('ERROR' if not online or phase not in known or phase == 'ERROR' else
                      'RETURNING' if phase == 'RETURNING_HOME' else
                      'SERVING' if phase in ('WAIT_HANDOVER', 'WAIT_COLLECTION') else
                      'PAUSED' if phase in ('YIELDING', 'YIELD_WAIT', 'RECOVERY_WAIT') else
                      'IDLE' if phase in ('IDLE', 'COMPLETED', 'CANCELED') else 'NAVIGATING')
-            task = next((t for t in self.rows() if t['request_id'] == st.get('request_id')), None)
+            task = next((t for t in tasks if t['request_id'] == st.get('request_id')), None)
             result.append(dict(type='robot_state', robot_id=robot, state=state, mission_state=phase,
                                mission_phase=phase, request_id=st.get('request_id'),
                                task_id=task['task_id'] if task else None,
@@ -304,19 +341,29 @@ class Gateway:
     def view(self):
         with self.lock:
             tasks = self.rows()
+            ready = self.ready()
+            signals_by_request = {}
+            for index, (blob, state, reply) in enumerate(self.db.execute('SELECT body,state,reply FROM outbox')):
+                body = json.loads(blob)
+                request_id = body.get('request_id')
+                action = body.get('action')
+                if request_id is None or action == 'SUBMIT':
+                    continue
+                signal = dict(action=action, submission=state,
+                              reply=json.loads(reply) if reply else None)
+                signals_by_request.setdefault(request_id, []).append((index, signal))
             for task in tasks:
-                task['telemetry'] = 'FRESH' if self.ready() else 'STALE'
-                task['signals'] = [dict(action=json.loads(blob)['action'], submission=state,
-                                        reply=json.loads(reply) if reply else None)
-                                   for blob,state,reply in self.db.execute('SELECT body,state,reply FROM outbox')
-                                   if json.loads(blob).get('request_id') == task['request_id']
-                                   and json.loads(blob)['action'] != 'SUBMIT']
+                task['telemetry'] = 'FRESH' if ready else 'STALE'
+                request_ids = set(task.get('request_ids', [task['request_id']]))
+                matches = [signal for request_id in request_ids
+                           for signal in signals_by_request.get(request_id, ())]
+                task['signals'] = [signal for _, signal in sorted(matches, key=lambda item: item[0])]
             controls = [dict(key=key, submission=state, reply=json.loads(reply) if reply else None)
                         for key,state,reply in self.db.execute("SELECT key,state,reply FROM outbox WHERE key LIKE 'home:%'")]
             return dict(mode='personal', execution_owner='personal_fleet',
                         site_id=self.profile['site_id'], profile_revision=self.profile['profile_revision'],
-                        ready=self.ready(), error=self.error if self.error else (None if self.ready() else 'FLEET_STALE'),
-                        tasks=tasks, controls=controls, robots=self.robots(), fleet=self.remote)
+                        ready=ready, error=self.error if self.error else (None if ready else 'FLEET_STALE'),
+                        tasks=tasks, controls=controls, robots=self.robots(tasks, ready), fleet=self.remote)
 
 
 def create_personal_app(settings, transport=None):

@@ -9,9 +9,10 @@ def register_occupancy(points, tree, max_shift, max_yaw, match_limit):
     if tree is None or len(points)<30:return points,identity
     original=np.asarray(points,dtype=float)
     current=original.copy();rotation=np.eye(2);translation=np.zeros(2)
-    before=tree.query(original)[0]
-    for _ in range(6):
-        residual,indices=tree.query(current)
+    before,first_indices=tree.query(original)
+    for iteration in range(6):
+        if iteration==0:residual,indices=before,first_indices
+        else:residual,indices=tree.query(current)
         valid=residual<match_limit
         if np.count_nonzero(valid)<30:return original,identity
         valid&=residual<=np.percentile(residual[valid],65)

@@ -7,10 +7,16 @@ def home_refusal(robot, requests, supervisors, pose, home, tolerance, queued):
             t['state'] not in ('SUCCEEDED', 'FAILED', 'CANCELED')]
     if any(t['mode'] == 'GO_HOME' for t in work):
         return 'ALREADY_RETURNING'
-    state = supervisors.get(robot, {}).get('state', 'UNKNOWN')
+    supervisor = supervisors.get(robot, {})
+    state = supervisor.get('state', 'UNKNOWN')
     if state == 'RETURNING_HOME':
         return 'ALREADY_RETURNING'
-    if work or queued or state not in ('IDLE', 'COMPLETED'):
+    canceled_idle = (state == 'CANCELED' and
+                     supervisor.get('goal_execution_verified_idle') is True and
+                     supervisor.get('nav_ready') is True and
+                     supervisor.get('dynamic_hold') is False and
+                     supervisor.get('nav_paused') is False)
+    if work or queued or (state not in ('IDLE', 'COMPLETED') and not canceled_idle):
         return 'ROBOT_BUSY'
     if pose is None or not all(math.isfinite(float(v)) for v in (*pose[:2], *home[:2])):
         return 'NOT_LOCALIZED'
